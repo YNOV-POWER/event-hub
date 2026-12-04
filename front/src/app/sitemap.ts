@@ -20,12 +20,11 @@ async function getAllEvents(): Promise<EventItem[]> {
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-    const statics = ["", "/events", "/login", "/register"].map((p) => ({
-        url: `${BASE}${p}`,
-        lastModified: new Date(),
-    }));
+    const statics: MetadataRoute.Sitemap = [
+        { url: `${BASE}/events`, lastModified: new Date() },
+    ];
 
-    const events = (await getAllEvents()).map((e) => ({
+    const events: MetadataRoute.Sitemap = (await getAllEvents()).map((e) => ({
         url: `${BASE}/events/${e.id}`,
         lastModified: e.updatedAt ? new Date(e.updatedAt) : undefined,
     }));

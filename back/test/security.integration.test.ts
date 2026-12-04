@@ -299,6 +299,8 @@ describe("API security baseline (PostgreSQL integration)", () => {
         call(api.baseUrl, `/api/events/${encoded}`, { method: "PATCH", token: ownerToken, body: {} }),
         call(api.baseUrl, `/api/events/${encoded}/registrations`, { method: "POST", token: aliceToken }),
         call(api.baseUrl, `/api/events/${encoded}/registrations/me`, { method: "DELETE", token: aliceToken }),
+        call(api.baseUrl, `/api/events/${encoded}/registrations`, { token: ownerToken }),
+        call(api.baseUrl, `/api/events/${encoded}/registrations/export`, { token: ownerToken }),
       ]);
       for (const result of results) {
         expectSafeProblem(result, 404, "NOT_FOUND");
@@ -315,6 +317,8 @@ describe("API security baseline (PostgreSQL integration)", () => {
       { method: "POST", path: `/api/events/${testId(5, 1)}/registrations`, organizerOnly: false },
       { method: "DELETE", path: `/api/events/${testId(5, 1)}/registrations/me`, organizerOnly: false },
       { method: "GET", path: "/api/me/registrations", organizerOnly: false },
+      { method: "GET", path: `/api/events/${testId(5, 1)}/registrations`, organizerOnly: true },
+      { method: "GET", path: `/api/events/${testId(5, 1)}/registrations/export`, organizerOnly: true },
     ];
 
     it.each(protectedRoutes)("$method $path answers 401 without a valid token", async ({ method, path }) => {
@@ -392,6 +396,23 @@ describe("API security baseline (PostgreSQL integration)", () => {
 
       const alice = await prisma.registration.findUniqueOrThrow({ where: { id: aliceRegistrationId } });
       expect(alice.status).toBe(RegistrationStatus.CONFIRMED);
+    });
+
+    it("restricts an event's registrant list and CSV export to its organizer", async () => {
+      for (const suffix of ["registrations", "registrations/export"]) {
+        const published = await call(api.baseUrl, `/api/events/${publishedEventId}/${suffix}`, {
+          token: otherOrganizerToken,
+        });
+        expectSafeProblem(published, 403, "FORBIDDEN");
+        expect(published.text).not.toContain("alice.sectest@example.com");
+
+        const draft = await call(api.baseUrl, `/api/events/${draftEventId}/${suffix}`, { token: otherOrganizerToken });
+        expectSafeProblem(draft, 404, "NOT_FOUND");
+
+        const own = await call(api.baseUrl, `/api/events/${publishedEventId}/${suffix}`, { token: ownerToken });
+        expect(own.status).toBe(200);
+        expect(own.text).toContain("alice.sectest@example.com");
+      }
     });
 
     it("lists only the caller's own registrations under /me/registrations", async () => {

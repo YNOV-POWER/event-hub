@@ -105,6 +105,8 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 | E4 | `POST /api/events` | Crée un événement en `DRAFT` (US05). Rôle `ORGANIZER`. Voir ci-dessous |
 | E3 | `GET /api/me/events` | Événements de l'organisateur connecté, passés inclus (US05). Rôle `ORGANIZER`. Voir ci-dessous |
 | E5 | `PATCH /api/events/{id}` | Modifie un événement (US07). Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
+| E6 | `POST /api/events/{id}/publish` | Publie un brouillon (US06). Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
+| E7 | `POST /api/events/{id}/cancel` | Annule un événement et toutes ses inscriptions (US08, R7), de façon idempotente. Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
 | — | `POST /api/events/{id}/registrations` | Inscrit l'utilisateur connecté de façon atomique (`SELECT ... FOR UPDATE`). Refuse l'organisateur propriétaire (`403 FORBIDDEN`), un événement non publié ou commencé (`422 REGISTRATION_CLOSED`), un doublon (`409 ALREADY_REGISTERED`) ou un événement complet (`409 EVENT_FULL`) |
 | — | `DELETE /api/events/{id}/registrations/me` | Désinscription atomique et idempotente (`204`) |
 | — | `GET /api/me/registrations` | Liste paginée des inscriptions à venir et passées de l'utilisateur connecté (`page`, `pageSize`, `status`, `timeframe`) |
@@ -260,6 +262,45 @@ Les contrôles s'enchaînent dans cet ordre, la première erreur l'emporte :
 | `200` | — | Corps : `{ "data": Event }` avec les valeurs à jour |
 
 Les contrôles de propriété, de statut, de dates et de R6 sont faits sur l'événement relu sous verrou de ligne (`SELECT … FOR UPDATE`), dans la même transaction que l'écriture : son statut et son `confirmedCount` ne peuvent pas changer entre la vérification et la mise à jour. Les inscriptions et désinscriptions prennent le même verrou (`withLockedEvent` dans `registration.repository.ts`) : une inscription et une baisse de capacité simultanées sont donc sérialisées, et R6 ne peut pas être contourné.
+
+### `POST /api/events/{id}/publish`
+
+Rôle `ORGANIZER`, propriétaire de l'événement. Pas de corps. Seule la transition `DRAFT → PUBLISHED` est permise. Les règles de validité sont revérifiées au moment de la publication, car un brouillon a pu vieillir depuis sa création :
+
+| Règle | Code de champ |
+|---|---|
+| `startsAt` doit être dans le futur | `startsAt` : `PAST_DATE` |
+| `location` doit être renseignée | `location` : `MIN_LENGTH` |
+
+Les contrôles s'enchaînent dans cet ordre, la première erreur l'emporte :
+
+| Statut | Code | Cas |
+|---|---|---|
+| `401` | `UNAUTHENTICATED` | Jeton absent ou invalide |
+| `403` | `FORBIDDEN` | Rôle autre que `ORGANIZER` |
+| `404` | `NOT_FOUND` | Événement inexistant, id non UUID, ou `DRAFT` d'un autre organisateur (existence non révélée) |
+| `403` | `FORBIDDEN` | Événement `PUBLISHED` ou `CANCELLED` d'un autre organisateur |
+| `409` | `INVALID_STATE_TRANSITION` | Événement déjà `PUBLISHED` ou `CANCELLED` |
+| `422` | `VALIDATION_FAILED` | Règles de validité ci-dessus, toutes listées dans `errors` |
+| `200` | | Corps : `{ "data": Event }` avec `status: "PUBLISHED"` |
+
+### `POST /api/events/{id}/cancel`
+
+Rôle `ORGANIZER`, propriétaire de l'événement. Pas de corps. Passe l'événement à `CANCELLED` depuis `DRAFT` ou `PUBLISHED`, y compris s'il est passé.
+
+L'annulation est idempotente : annuler un événement déjà `CANCELLED` renvoie `200` avec le même état, sans rien écrire.
+
+Dans la même transaction que le changement de statut, toutes les inscriptions de l'événement passent à `CANCELLED` et perdent leur position, liste d'attente comprise (R7). La réponse porte donc `confirmedCount: 0`, et toute nouvelle inscription est refusée (`422 REGISTRATION_CLOSED`).
+
+| Statut | Code | Cas |
+|---|---|---|
+| `401` | `UNAUTHENTICATED` | Jeton absent ou invalide |
+| `403` | `FORBIDDEN` | Rôle autre que `ORGANIZER` |
+| `404` | `NOT_FOUND` | Événement inexistant, id non UUID, ou `DRAFT` d'un autre organisateur (existence non révélée) |
+| `403` | `FORBIDDEN` | Événement `PUBLISHED` ou `CANCELLED` d'un autre organisateur |
+| `200` | | Corps : `{ "data": Event }` avec `status: "CANCELLED"` |
+
+La publication et l'annulation lisent l'événement sous le même verrou de ligne que `PATCH` et les inscriptions (`changeStatus` dans `event.repository.ts`) : une inscription ne peut pas se glisser entre l'annulation de l'événement et celle de ses inscriptions.
 
 ## Erreurs (RFC 9457)
 

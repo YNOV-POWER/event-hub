@@ -19,6 +19,8 @@ export function createEventRouter(
   router.post("/", ...organizerOnly, controller.create);
   router.get("/:id", identifyCaller, controller.getById);
   router.patch("/:id", ...organizerOnly, controller.update);
+  router.post("/:id/publish", ...organizerOnly, controller.publish);
+  router.post("/:id/cancel", ...organizerOnly, controller.cancel);
   return router;
 }
 

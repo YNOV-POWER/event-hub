@@ -25,6 +25,7 @@ export interface EventRepository {
    * nothing is written. Returns null when the event does not exist.
    */
   update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null>;
+  changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails | null>;
 }
 
 const eventDetailsInclude = {
@@ -151,6 +152,33 @@ export class PrismaEventRepository implements EventRepository {
         return current;
       }
       const record = await tx.event.update({ where: { id }, data: changes, include: eventDetailsInclude });
+      return toEventDetails(record);
+    });
+  }
+
+  async changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails | null> {
+    if (!UUID_PATTERN.test(id)) {
+      return null;
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${id}::uuid FOR UPDATE`;
+      if (locked.length === 0) {
+        return null;
+      }
+      const current = toEventDetails(
+        await tx.event.findUniqueOrThrow({ where: { id }, include: eventDetailsInclude }),
+      );
+      const status = decide(current);
+      if (status === current.status) {
+        return current;
+      }
+      if (status === EventStatus.CANCELLED) {
+        await tx.registration.updateMany({
+          where: { eventId: id, status: { not: RegistrationStatus.CANCELLED } },
+          data: { status: RegistrationStatus.CANCELLED, position: null },
+        });
+      }
+      const record = await tx.event.update({ where: { id }, data: { status }, include: eventDetailsInclude });
       return toEventDetails(record);
     });
   }

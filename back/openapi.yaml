@@ -380,6 +380,131 @@ paths:
                         message: status is not allowed.
         "500":
           $ref: "#/components/responses/InternalError"
+  /events/{id}/publish:
+    post:
+      tags: [Events]
+      operationId: publishEvent
+      summary: Publier un événement (E6, US06)
+      description: |
+        Réservé au rôle `ORGANIZER`, propriétaire de l'événement. Pas de corps. Transition
+        `DRAFT → PUBLISHED` uniquement. Les règles de validité sont revérifiées à la publication :
+        `startsAt` dans le futur (code de champ `PAST_DATE`) et `location` renseignée (`MIN_LENGTH`).
+
+        Ordre des contrôles, la première erreur l'emporte : jeton (`401`), rôle (`403`), existence et
+        propriété (`404` pour un `DRAFT` d'un autre organisateur, `403` pour un événement `PUBLISHED` ou
+        `CANCELLED` d'un autre organisateur), statut (`409 INVALID_STATE_TRANSITION` si l'événement n'est
+        pas `DRAFT`), validité (`422`). L'événement est lu sous verrou de ligne (`SELECT … FOR UPDATE`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: L'événement publié.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: L'événement est déjà `PUBLISHED` ou `CANCELLED`.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: /problems/invalid-state-transition
+                title: Invalid state transition
+                status: 409
+                detail: Only a DRAFT event can be published, this one is PUBLISHED.
+                instance: /api/events/00000000-0000-4000-8200-000000000010/publish
+                code: INVALID_STATE_TRANSITION
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+        "422":
+          description: L'événement ne peut pas être publié en l'état. `errors` liste chaque règle non respectée.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                type: /problems/validation-failed
+                title: Validation failed
+                status: 422
+                detail: Request validation failed.
+                instance: /api/events/00000000-0000-4000-8200-000000000010/publish
+                code: VALIDATION_FAILED
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                errors:
+                  - field: startsAt
+                    code: PAST_DATE
+                    message: startsAt must be in the future.
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /events/{id}/cancel:
+    post:
+      tags: [Events]
+      operationId: cancelEvent
+      summary: Annuler un événement (E7, US08)
+      description: |
+        Réservé au rôle `ORGANIZER`, propriétaire de l'événement. Pas de corps. Transition vers
+        `CANCELLED` depuis `DRAFT` ou `PUBLISHED`, y compris pour un événement passé.
+
+        **Idempotente** : annuler un événement déjà `CANCELLED` renvoie `200` avec le même état, sans
+        rien modifier.
+
+        Dans la même transaction, toutes les inscriptions de l'événement passent à `CANCELLED`, liste
+        d'attente comprise (R7) : la réponse porte donc `confirmedCount: 0`. Les nouvelles inscriptions
+        sont ensuite refusées (`422 REGISTRATION_CLOSED`).
+
+        Ordre des contrôles, la première erreur l'emporte : jeton (`401`), rôle (`403`), existence et
+        propriété (`404` pour un `DRAFT` d'un autre organisateur, `403` pour un événement `PUBLISHED` ou
+        `CANCELLED` d'un autre organisateur).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: L'événement annulé.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /auth/register:
     post:
       tags: [Auth]

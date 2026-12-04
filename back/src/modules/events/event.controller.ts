@@ -52,6 +52,16 @@ export class EventController {
     res.status(200).json({ data: toEventResponse(event) });
   };
 
+  readonly publish = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+    const event = await this.events.publish(req.params.id, getAuthUser(res).id);
+    res.status(200).json({ data: toEventResponse(event) });
+  };
+
+  readonly cancel = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+    const event = await this.events.cancel(req.params.id, getAuthUser(res).id);
+    res.status(200).json({ data: toEventResponse(event) });
+  };
+
   /** E3 — `GET /me/events` (US05). Mounted behind `requireAuth` and `requireRole(ORGANIZER)`. */
   readonly listMine = async (req: Request, res: Response): Promise<void> => {
     const params = parseListMyEventsQuery(req.query);

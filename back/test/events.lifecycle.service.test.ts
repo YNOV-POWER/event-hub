@@ -1,0 +1,219 @@
+import { describe, expect, it } from "vitest";
+import { EventCategory, EventStatus } from "../generated/prisma/enums.js";
+import { loadOpenApiDocument } from "../src/docs/openapi.js";
+import {
+  ForbiddenError,
+  InvalidStateTransitionError,
+  NotFoundError,
+  ValidationError,
+} from "../src/errors/app-error.js";
+import type { EventChanges, EventDetails, EventPage, NewEventData } from "../src/modules/events/event.model.js";
+import type { EventRepository } from "../src/modules/events/event.repository.js";
+import { EventService } from "../src/modules/events/event.service.js";
+
+const ORGANIZER_ID = "00000000-0000-4000-8100-000000000001";
+const OTHER_ORGANIZER_ID = "00000000-0000-4000-8100-000000000002";
+const NOW = new Date("2026-12-04T10:00:00.000Z");
+const FUTURE = new Date("2026-12-20T18:00:00.000Z");
+const PAST = new Date("2026-11-20T18:00:00.000Z");
+
+function buildEvent(id: string, overrides: Partial<EventDetails> = {}): EventDetails {
+  const startsAt = overrides.startsAt ?? FUTURE;
+  return {
+    id,
+    title: "TypeScript Workshop",
+    description: "",
+    category: EventCategory.WORKSHOP,
+    location: "Hub Central, Lyon",
+    startsAt,
+    endsAt: new Date(startsAt.getTime() + 3 * 3_600_000),
+    capacity: 30,
+    confirmedCount: 0,
+    status: EventStatus.DRAFT,
+    organizer: { id: ORGANIZER_ID, displayName: "Grace" },
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  };
+}
+
+class InMemoryEventRepository implements EventRepository {
+  readonly events = new Map<string, EventDetails>();
+  writes = 0;
+
+  constructor(events: readonly EventDetails[]) {
+    for (const event of events) {
+      this.events.set(event.id, event);
+    }
+  }
+
+  findPublished(): Promise<EventPage> {
+    return Promise.reject(new Error("Not used by these tests."));
+  }
+
+  findByOrganizer(): Promise<EventPage> {
+    return Promise.reject(new Error("Not used by these tests."));
+  }
+
+  findById(id: string): Promise<EventDetails | null> {
+    return Promise.resolve(this.events.get(id) ?? null);
+  }
+
+  create(data: NewEventData): Promise<EventDetails> {
+    return Promise.reject(new Error(`Not used by these tests (${data.title}).`));
+  }
+
+  update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null> {
+    const current = this.events.get(id);
+    if (current === undefined) {
+      return Promise.resolve(null);
+    }
+    const updated = { ...current, ...decide(current) };
+    this.events.set(id, updated);
+    return Promise.resolve(updated);
+  }
+
+  changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails | null> {
+    const current = this.events.get(id);
+    if (current === undefined) {
+      return Promise.resolve(null);
+    }
+    try {
+      const status = decide(current);
+      if (status === current.status) {
+        return Promise.resolve(current);
+      }
+      const updated: EventDetails = {
+        ...current,
+        status,
+        confirmedCount: status === EventStatus.CANCELLED ? 0 : current.confirmedCount,
+      };
+      this.events.set(id, updated);
+      this.writes += 1;
+      return Promise.resolve(updated);
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+}
+
+function setup(events: readonly EventDetails[]) {
+  const repository = new InMemoryEventRepository(events);
+  const service = new EventService(repository, () => NOW);
+  return { repository, service };
+}
+
+describe("EventService.publish (E6, US06)", () => {
+  it("publie un brouillon de l'organisateur", async () => {
+    const { service, repository } = setup([buildEvent("draft")]);
+
+    const event = await service.publish("draft", ORGANIZER_ID);
+
+    expect(event.status).toBe(EventStatus.PUBLISHED);
+    expect(repository.events.get("draft")?.status).toBe(EventStatus.PUBLISHED);
+  });
+
+  it("refuse un événement déjà publié ou annulé (409)", async () => {
+    const { service } = setup([
+      buildEvent("published", { status: EventStatus.PUBLISHED }),
+      buildEvent("cancelled", { status: EventStatus.CANCELLED }),
+    ]);
+
+    await expect(service.publish("published", ORGANIZER_ID)).rejects.toBeInstanceOf(InvalidStateTransitionError);
+    await expect(service.publish("cancelled", ORGANIZER_ID)).rejects.toBeInstanceOf(InvalidStateTransitionError);
+  });
+
+  it("revérifie la date future et le lieu (422) sans rien publier", async () => {
+    const { service, repository } = setup([buildEvent("past", { startsAt: PAST, location: "  " })]);
+
+    const error = await service.publish("past", ORGANIZER_ID).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect((error as ValidationError).errors).toEqual([
+      { field: "startsAt", code: "PAST_DATE", message: "startsAt must be in the future." },
+      { field: "location", code: "MIN_LENGTH", message: "location must not be empty." },
+    ]);
+    expect(repository.events.get("past")?.status).toBe(EventStatus.DRAFT);
+  });
+
+  it("cache le brouillon d'un autre organisateur (404) et refuse ses autres événements (403)", async () => {
+    const otherOrganizer = { id: OTHER_ORGANIZER_ID, displayName: "Alan" };
+    const { service } = setup([
+      buildEvent("other-draft", { organizer: otherOrganizer }),
+      buildEvent("other-published", { organizer: otherOrganizer, status: EventStatus.PUBLISHED }),
+    ]);
+
+    await expect(service.publish("other-draft", ORGANIZER_ID)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(service.publish("other-published", ORGANIZER_ID)).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("contrôle la propriété avant le statut", async () => {
+    const { service } = setup([
+      buildEvent("other-cancelled", {
+        organizer: { id: OTHER_ORGANIZER_ID, displayName: "Alan" },
+        status: EventStatus.CANCELLED,
+      }),
+    ]);
+
+    await expect(service.publish("other-cancelled", ORGANIZER_ID)).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("répond 404 pour un événement inexistant", async () => {
+    const { service } = setup([]);
+
+    await expect(service.publish("missing", ORGANIZER_ID)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("EventService.cancel (E7, US08)", () => {
+  it("annule un événement publié ou un brouillon", async () => {
+    const { service } = setup([
+      buildEvent("published", { status: EventStatus.PUBLISHED, confirmedCount: 18 }),
+      buildEvent("draft"),
+    ]);
+
+    const published = await service.cancel("published", ORGANIZER_ID);
+    const draft = await service.cancel("draft", ORGANIZER_ID);
+
+    expect(published.status).toBe(EventStatus.CANCELLED);
+    expect(published.confirmedCount).toBe(0);
+    expect(draft.status).toBe(EventStatus.CANCELLED);
+  });
+
+  it("est idempotent : un second appel renvoie le même état sans rien écrire", async () => {
+    const { service, repository } = setup([buildEvent("published", { status: EventStatus.PUBLISHED })]);
+
+    const first = await service.cancel("published", ORGANIZER_ID);
+    const second = await service.cancel("published", ORGANIZER_ID);
+
+    expect(second).toEqual(first);
+    expect(repository.writes).toBe(1);
+  });
+
+  it("accepte un événement passé", async () => {
+    const { service } = setup([buildEvent("past", { startsAt: PAST, status: EventStatus.PUBLISHED })]);
+
+    await expect(service.cancel("past", ORGANIZER_ID)).resolves.toMatchObject({ status: EventStatus.CANCELLED });
+  });
+
+  it("applique les mêmes règles de propriété que la modification", async () => {
+    const otherOrganizer = { id: OTHER_ORGANIZER_ID, displayName: "Alan" };
+    const { service } = setup([
+      buildEvent("other-draft", { organizer: otherOrganizer }),
+      buildEvent("other-cancelled", { organizer: otherOrganizer, status: EventStatus.CANCELLED }),
+    ]);
+
+    await expect(service.cancel("other-draft", ORGANIZER_ID)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(service.cancel("other-cancelled", ORGANIZER_ID)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.cancel("missing", ORGANIZER_ID)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("Documentation OpenAPI", () => {
+  it("décrit la publication et l'annulation", () => {
+    const doc = loadOpenApiDocument() as { paths?: Record<string, { post?: { operationId?: string } }> };
+
+    expect(doc.paths?.["/events/{id}/publish"]?.post?.operationId).toBe("publishEvent");
+    expect(doc.paths?.["/events/{id}/cancel"]?.post?.operationId).toBe("cancelEvent");
+  });
+});

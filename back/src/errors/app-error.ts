@@ -95,6 +95,13 @@ export class CapacityBelowConfirmedError extends AppError {
   }
 }
 
+export class InvalidStateTransitionError extends AppError {
+  constructor(message: string) {
+    super(409, "INVALID_STATE_TRANSITION", message);
+    this.name = "InvalidStateTransitionError";
+  }
+}
+
 export class ForbiddenError extends AppError {
   constructor(message = "You do not have permission to perform this action.") {
     super(403, "FORBIDDEN", message);

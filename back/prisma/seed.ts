@@ -2,6 +2,7 @@
  * Development seed. Idempotent: every row has a fixed id and is upserted, so it can be re-run at will.
  * Event dates are relative to the moment the seed runs, so the public catalogue always has upcoming events.
  */
+import bcrypt from "bcrypt";
 import { PrismaPg } from "@prisma/adapter-pg";
 import {
   EventCategory,
@@ -20,10 +21,10 @@ if (connectionString === undefined || connectionString === "") {
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
 
 /**
- * Authentication (US01/US02) is not implemented yet, so the hashing scheme is not decided.
- * This value matches no password: seeded accounts cannot log in until the auth story updates the seed.
+ * Development-only password shared by all seeded accounts (contract §3.3 example, >= 12 chars).
  */
-const PLACEHOLDER_PASSWORD_HASH = "!seed-placeholder-no-login";
+const SEED_USER_PASSWORD = "correct horse battery";
+const BCRYPT_ROUNDS = 12;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -53,14 +54,14 @@ const users = {
   hedy: seedId(1, 6),
 } as const;
 
-const userRows: Prisma.UserCreateInput[] = [
+const seedUsers: Omit<Prisma.UserCreateInput, "passwordHash">[] = [
   { id: users.grace, email: "grace@example.com", displayName: "Grace", role: UserRole.ORGANIZER },
   { id: users.alan, email: "alan@example.com", displayName: "Alan", role: UserRole.ORGANIZER },
   { id: users.ada, email: "ada@example.com", displayName: "Ada", role: UserRole.PARTICIPANT },
   { id: users.katherine, email: "katherine@example.com", displayName: "Katherine", role: UserRole.PARTICIPANT },
   { id: users.margaret, email: "margaret@example.com", displayName: "Margaret", role: UserRole.PARTICIPANT },
   { id: users.hedy, email: "hedy@example.com", displayName: "Hedy", role: UserRole.PARTICIPANT },
-].map((user) => ({ ...user, passwordHash: PLACEHOLDER_PASSWORD_HASH }));
+];
 
 interface EventSeed {
   title: string;
@@ -257,6 +258,9 @@ const registrationRows: Prisma.RegistrationUncheckedCreateInput[] = registration
 }));
 
 async function main(): Promise<void> {
+  const passwordHash = await bcrypt.hash(SEED_USER_PASSWORD, BCRYPT_ROUNDS);
+  const userRows: Prisma.UserCreateInput[] = seedUsers.map((user) => ({ ...user, passwordHash }));
+
   await prisma.$transaction(async (tx) => {
     for (const user of userRows) {
       await tx.user.upsert({ where: { id: user.id }, create: user, update: user });

@@ -45,6 +45,7 @@ jobs:
     env:
       # Ephemeral database of the `db` service above, destroyed with the job.
       DATABASE_URL: postgresql://eventhub:eventhub@localhost:5432/eventhub
+      JWT_SECRET: ci-only-secret-at-least-32-characters-long
 
     steps:
       - uses: actions/checkout@v4
@@ -64,3 +65,4 @@ jobs:
       # Migrations and seed must apply on a fresh PostgreSQL 18, as in the Docker image.
       - run: npm run db:deploy
       - run: npm run db:seed
+      - run: npm test

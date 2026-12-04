@@ -17,5 +17,5 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
-  "include": ["src", "generated", "prisma", "prisma7.config.ts", "eslint.config.js"]
+  "include": ["src", "test", "generated", "prisma", "prisma7.config.ts", "vitest.config.ts", "eslint.config.js"]
 }

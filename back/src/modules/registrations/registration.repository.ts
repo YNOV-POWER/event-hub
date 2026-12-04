@@ -281,7 +281,7 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
   }
 
   async findEventOwnership(eventId: string): Promise<EventOwnershipSummary | null> {
-    if (!UUID_PATTERN.test(eventId)) {
+    if (!isUuid(eventId)) {
       return null;
     }
     return this.prisma.event.findUnique({

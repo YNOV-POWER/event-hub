@@ -37,7 +37,7 @@ Validées au démarrage dans `src/config/env.ts` : le serveur refuse de démarre
 | `docker compose logs -f back` | Logs de l'API |
 | `docker compose down` | Arrête la stack (ajouter `-v` supprime aussi les données PostgreSQL) |
 
-Sur l'hôte (après `npm ci` et `npm run prisma:generate`) : `npm run typecheck`, `npm run lint`, `npm run build`. Sans `prisma:generate`, le dossier `generated/prisma` n'existe pas et TypeScript comme ESLint remontent des centaines d'erreurs sans rapport avec le code.
+Sur l'hôte (après `npm ci` et `npm run prisma:generate`) : `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` (nécessite `DATABASE_URL` pointant vers PostgreSQL migré). Sans `prisma:generate`, le dossier `generated/prisma` n'existe pas et TypeScript comme ESLint remontent des centaines d'erreurs sans rapport avec le code.
 
 > Les dépendances (`bcrypt`, `jose`, `zod`…) doivent être déclarées dans `package.json` et installées au build de l'image. Ne pas les installer avec `docker exec ... npm i` : elles seraient perdues à la prochaine reconstruction. Ajouter une dépendance depuis `back/` sur l'hôte, puis `docker compose up -d --build back`.
 
@@ -69,6 +69,15 @@ src/
     auth.controller.ts    couche HTTP : valide le body, appelle le service, enveloppe la réponse dans { data }
     auth.schema.ts        schémas Zod de register et login
     auth.service.ts       hachage bcrypt, création de l'utilisateur, vérification des identifiants, signature et vérification du JWT
+  modules/registrations/
+    registration.routes.ts      routes Express (POST/DELETE /events/:id/registrations*, GET /me/registrations)
+    registration.controller.ts  couche HTTP : parse body/query, appelle le service, sérialise
+    registration.schema.ts      validation Zod optionnelle du corps d'inscription
+    registration.query.ts       validation Zod des paramètres de GET /me/registrations
+    registration.presenter.ts   modèle -> ressources Registration et MyRegistrationItem
+    registration.service.ts     règles métier d'inscription, réactivation et désinscription idempotente
+    registration.repository.ts  accès Prisma + verrouillage atomique SELECT ... FOR UPDATE
+    registration.model.ts       types du domaine
 ```
 
 Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il peut être testé avec un faux dépôt. Le service `auth` appelle pour l'instant Prisma directement et reçoit `JWT_SECRET` par son constructeur ; extraire un dépôt `auth.repository.ts` suivra la même logique si besoin.
@@ -82,6 +91,9 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 | A1 | `POST /api/auth/register` | Crée un compte `PARTICIPANT` (US01). Ne connecte pas l'utilisateur |
 | A2 | `POST /api/auth/login` | Vérifie les identifiants et renvoie un jeton d'accès (US02) |
 | A3 | `GET /api/me` | Profil de l'utilisateur connecté (US02, US03). Jeton `Bearer` obligatoire |
+| — | `POST /api/events/{id}/registrations` | Inscrit l'utilisateur connecté de façon atomique (`SELECT ... FOR UPDATE`). Refuse l'organisateur propriétaire (`403 FORBIDDEN`), un événement non publié ou commencé (`422 REGISTRATION_CLOSED`), un doublon (`409 ALREADY_REGISTERED`) ou un événement complet (`409 EVENT_FULL`) |
+| — | `DELETE /api/events/{id}/registrations/me` | Désinscription atomique et idempotente (`204`) |
+| — | `GET /api/me/registrations` | Liste paginée des inscriptions à venir et passées de l'utilisateur connecté (`page`, `pageSize`, `status`, `timeframe`) |
 
 Les réponses de succès des routes `auth` et `me` sont enveloppées dans `{ "data": ... }`, conformément au contrat.
 
@@ -175,6 +187,10 @@ Erreurs applicatives disponibles dans `src/errors/app-error.ts` :
 | `EmailAlreadyUsedError` | 409 | `EMAIL_ALREADY_USED` |
 | `InvalidCredentialsError` | 401 | `INVALID_CREDENTIALS` |
 | `UnauthenticatedError` | 401 | `UNAUTHENTICATED` |
+| `ForbiddenError` | 403 | `FORBIDDEN` |
+| `AlreadyRegisteredError` | 409 | `ALREADY_REGISTERED` |
+| `EventFullError` | 409 | `EVENT_FULL` |
+| `RegistrationClosedError` | 422 | `REGISTRATION_CLOSED` |
 
 Pour en ajouter une, déclarer son code dans `ErrorCode` puis créer une classe qui étend `AppError` : le gestionnaire d'erreurs la sérialise sans modification.
 
@@ -190,4 +206,4 @@ Contraintes `CHECK` ajoutées à la main dans la migration (non exprimables dans
 
 6 utilisateurs (2 organisateurs, 4 participants), 13 événements (publiés, brouillons, annulé, passé, un complet avec liste d'attente) et 11 inscriptions. Les dates sont relatives au moment du seed.
 
-Le login existe, mais les comptes seedés ont encore un `password_hash` factice : ils ne peuvent pas se connecter tant que le seed n'a pas été mis à jour avec de vrais hashes bcrypt (mot de passe de développement d'au moins 12 caractères). Pour tester le login, utiliser un compte créé via `POST /api/auth/register`.
+Tous les comptes seedés (`grace@example.com`, `alan@example.com` en `ORGANIZER` ; `ada@example.com`, `katherine@example.com`, `margaret@example.com`, `hedy@example.com` en `PARTICIPANT`) partagent en développement le mot de passe **`correct horse battery`** (haché avec bcrypt, coût 12).

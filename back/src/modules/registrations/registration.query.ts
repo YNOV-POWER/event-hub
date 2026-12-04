@@ -9,6 +9,10 @@ export const MAX_PAGE_SIZE = 100;
 const MAX_PAGE = 1_000_000_000;
 
 const STATUS_VALUES = Object.values(RegistrationStatus);
+const ACTIVE_REGISTRANT_STATUSES: readonly RegistrationStatus[] = [
+  RegistrationStatus.CONFIRMED,
+  RegistrationStatus.WAITLISTED,
+];
 const TIMEFRAME_VALUES = ["upcoming", "past", "all"] as const;
 
 export interface ListMyRegistrationsParams {
@@ -16,6 +20,16 @@ export interface ListMyRegistrationsParams {
   pageSize: number;
   statuses: readonly RegistrationStatus[] | undefined;
   timeframe: MyRegistrationsTimeframe;
+}
+
+export interface ListEventRegistrationsParams {
+  page: number;
+  pageSize: number;
+  statuses: readonly RegistrationStatus[];
+}
+
+export interface ExportEventRegistrationsParams {
+  statuses: readonly RegistrationStatus[];
 }
 
 const singleValue = (name: string) => z.string({ error: `${name} must be provided once.` });
@@ -31,24 +45,35 @@ const integerParam = (name: string, min: number, max: number) =>
         .max(max, { error: `${name} must be <= ${max}.` }),
     );
 
+const statusFilterParam = singleValue("status")
+  .transform((value) => value.split(","))
+  .pipe(
+    z.array(
+      z.enum(RegistrationStatus, {
+        error: `status values must be among ${STATUS_VALUES.join(", ")}.`,
+      }),
+    ),
+  );
+
 const listMyRegistrationsQuerySchema = z.strictObject({
   page: integerParam("page", 1, MAX_PAGE).optional(),
   pageSize: integerParam("pageSize", 1, MAX_PAGE_SIZE).optional(),
-  status: singleValue("status")
-    .transform((value) => value.split(","))
-    .pipe(
-      z.array(
-        z.enum(RegistrationStatus, {
-          error: `status values must be among ${STATUS_VALUES.join(", ")}.`,
-        }),
-      ),
-    )
-    .optional(),
+  status: statusFilterParam.optional(),
   timeframe: z
     .enum(TIMEFRAME_VALUES, {
       error: `timeframe must be one of ${TIMEFRAME_VALUES.join(", ")}.`,
     })
     .optional(),
+});
+
+const listEventRegistrationsQuerySchema = z.strictObject({
+  page: integerParam("page", 1, MAX_PAGE).optional(),
+  pageSize: integerParam("pageSize", 1, MAX_PAGE_SIZE).optional(),
+  status: statusFilterParam.optional(),
+});
+
+const exportEventRegistrationsQuerySchema = z.strictObject({
+  status: statusFilterParam.optional(),
 });
 
 const SIZE_CODES: Record<string, { min: string; max: string }> = {
@@ -98,5 +123,34 @@ export function parseListMyRegistrationsQuery(query: unknown): ListMyRegistratio
     pageSize: pageSize ?? DEFAULT_PAGE_SIZE,
     statuses: status === undefined ? undefined : [...new Set(status)],
     timeframe: timeframe ?? "all",
+  };
+}
+
+/**
+ * Parses `GET /events/{id}/registrations` query parameters. Defaults `status` to active
+ * registrations (`CONFIRMED`, `WAITLISTED`) when omitted.
+ */
+export function parseListEventRegistrationsQuery(query: unknown): ListEventRegistrationsParams {
+  const result = listEventRegistrationsQuerySchema.safeParse(query);
+  if (!result.success) {
+    throw new InvalidQueryParamError(toFieldErrors(result.error));
+  }
+  const { page, pageSize, status } = result.data;
+  return {
+    page: page ?? 1,
+    pageSize: pageSize ?? DEFAULT_PAGE_SIZE,
+    statuses: status === undefined ? ACTIVE_REGISTRANT_STATUSES : [...new Set(status)],
+  };
+}
+
+/** Parses `GET /events/{id}/registrations/export` query parameters. */
+export function parseExportEventRegistrationsQuery(query: unknown): ExportEventRegistrationsParams {
+  const result = exportEventRegistrationsQuerySchema.safeParse(query);
+  if (!result.success) {
+    throw new InvalidQueryParamError(toFieldErrors(result.error));
+  }
+  const { status } = result.data;
+  return {
+    statuses: status === undefined ? ACTIVE_REGISTRANT_STATUSES : [...new Set(status)],
   };
 }

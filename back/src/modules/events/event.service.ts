@@ -4,6 +4,7 @@ import {
   CapacityBelowConfirmedError,
   EventNotEditableError,
   ForbiddenError,
+  InvalidStateTransitionError,
   NotFoundError,
   ValidationError,
 } from "../../errors/app-error.js";
@@ -88,12 +89,7 @@ export class EventService {
    */
   async update(id: string, editorId: string, changes: EventChanges): Promise<EventDetails> {
     const event = await this.events.update(id, (current) => {
-      if (current.organizer.id !== editorId) {
-        if (current.status === EventStatus.DRAFT) {
-          throw new NotFoundError("Event not found.");
-        }
-        throw new ForbiddenError("Only the organizer of this event can edit it.");
-      }
+      this.assertOrganizer(current, editorId, "Only the organizer of this event can edit it.");
       if (current.status === EventStatus.CANCELLED) {
         throw new EventNotEditableError();
       }
@@ -107,6 +103,55 @@ export class EventService {
       throw new NotFoundError("Event not found.");
     }
     return event;
+  }
+
+  async publish(id: string, organizerId: string): Promise<EventDetails> {
+    return this.changeStatus(id, (current) => {
+      this.assertOrganizer(current, organizerId, "Only the organizer of this event can publish it.");
+      if (current.status !== EventStatus.DRAFT) {
+        throw new InvalidStateTransitionError(`Only a DRAFT event can be published, this one is ${current.status}.`);
+      }
+      this.checkPublishable(current);
+      return EventStatus.PUBLISHED;
+    });
+  }
+
+  async cancel(id: string, organizerId: string): Promise<EventDetails> {
+    return this.changeStatus(id, (current) => {
+      this.assertOrganizer(current, organizerId, "Only the organizer of this event can cancel it.");
+      return EventStatus.CANCELLED;
+    });
+  }
+
+  private async changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails> {
+    const event = await this.events.changeStatus(id, decide);
+    if (event === null) {
+      throw new NotFoundError("Event not found.");
+    }
+    return event;
+  }
+
+  private assertOrganizer(event: EventDetails, callerId: string, forbiddenMessage: string): void {
+    if (event.organizer.id === callerId) {
+      return;
+    }
+    if (event.status === EventStatus.DRAFT) {
+      throw new NotFoundError("Event not found.");
+    }
+    throw new ForbiddenError(forbiddenMessage);
+  }
+
+  private checkPublishable(event: EventDetails): void {
+    const errors: FieldError[] = [];
+    if (event.startsAt <= this.now()) {
+      errors.push({ field: "startsAt", code: "PAST_DATE", message: "startsAt must be in the future." });
+    }
+    if (event.location.trim() === "") {
+      errors.push({ field: "location", code: "MIN_LENGTH", message: "location must not be empty." });
+    }
+    if (errors.length > 0) {
+      throw new ValidationError(errors);
+    }
   }
 
   /**

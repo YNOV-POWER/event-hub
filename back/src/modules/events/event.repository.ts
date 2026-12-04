@@ -157,7 +157,7 @@ export class PrismaEventRepository implements EventRepository {
   }
 
   async changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails | null> {
-    if (!UUID_PATTERN.test(id)) {
+    if (!isUuid(id)) {
       return null;
     }
     return this.prisma.$transaction(async (tx) => {

@@ -301,6 +301,8 @@ describe("API security baseline (PostgreSQL integration)", () => {
         call(api.baseUrl, `/api/events/${encoded}/registrations/me`, { method: "DELETE", token: aliceToken }),
         call(api.baseUrl, `/api/events/${encoded}/registrations`, { token: ownerToken }),
         call(api.baseUrl, `/api/events/${encoded}/registrations/export`, { token: ownerToken }),
+        call(api.baseUrl, `/api/events/${encoded}/publish`, { method: "POST", token: ownerToken }),
+        call(api.baseUrl, `/api/events/${encoded}/cancel`, { method: "POST", token: ownerToken }),
       ]);
       for (const result of results) {
         expectSafeProblem(result, 404, "NOT_FOUND");
@@ -319,6 +321,8 @@ describe("API security baseline (PostgreSQL integration)", () => {
       { method: "GET", path: "/api/me/registrations", organizerOnly: false },
       { method: "GET", path: `/api/events/${testId(5, 1)}/registrations`, organizerOnly: true },
       { method: "GET", path: `/api/events/${testId(5, 1)}/registrations/export`, organizerOnly: true },
+      { method: "POST", path: `/api/events/${testId(5, 2)}/publish`, organizerOnly: true },
+      { method: "POST", path: `/api/events/${testId(5, 1)}/cancel`, organizerOnly: true },
     ];
 
     it.each(protectedRoutes)("$method $path answers 401 without a valid token", async ({ method, path }) => {
@@ -354,6 +358,29 @@ describe("API security baseline (PostgreSQL integration)", () => {
       expectSafeProblem(result, 403, "FORBIDDEN");
       const stored = await prisma.event.findUniqueOrThrow({ where: { id: publishedEventId } });
       expect(stored.title).toBe("Owner Published");
+    });
+
+    it("forbids an organizer from publishing or cancelling another organizer's event", async () => {
+      const cancel = await call(api.baseUrl, `/api/events/${publishedEventId}/cancel`, {
+        method: "POST",
+        token: otherOrganizerToken,
+      });
+      expectSafeProblem(cancel, 403, "FORBIDDEN");
+
+      const publish = await call(api.baseUrl, `/api/events/${draftEventId}/publish`, {
+        method: "POST",
+        token: otherOrganizerToken,
+      });
+      expectSafeProblem(publish, 404, "NOT_FOUND");
+
+      const statuses = await prisma.event.findMany({
+        where: { id: { in: allEventIds } },
+        select: { id: true, status: true },
+      });
+      expect(Object.fromEntries(statuses.map((event) => [event.id, event.status]))).toEqual({
+        [publishedEventId]: EventStatus.PUBLISHED,
+        [draftEventId]: EventStatus.DRAFT,
+      });
     });
 
     it("hides another organizer's draft, for reads and writes alike", async () => {

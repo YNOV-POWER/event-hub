@@ -9,7 +9,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonical = `/events/${id}`;
   try {
     const { data: event } = await api.getEvent(id);
-    const description = event.description?.slice(0, 160) ?? "Événement sur EventHub.";
+    const description = event.description.slice(0, 160);
     return {
       title: `${event.title} · EventHub`,
       description,
@@ -19,7 +19,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         title: event.title,
         description,
         url: canonical,
-        ...(event.imageUrl ? { images: [{ url: event.imageUrl }] } : {}),
       },
     };
   } catch {

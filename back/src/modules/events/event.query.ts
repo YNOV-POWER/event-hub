@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { EventCategory } from "../../../generated/prisma/enums.js";
+import { EventCategory, EventStatus } from "../../../generated/prisma/enums.js";
 import { InvalidQueryParamError } from "../../errors/app-error.js";
 import type { FieldError } from "../../errors/app-error.js";
 import type { EventSort } from "./event.model.js";
-import type { ListPublishedEventsParams } from "./event.service.js";
+import type { ListOrganizerEventsParams, ListPublishedEventsParams } from "./event.service.js";
 
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
@@ -24,6 +24,7 @@ const SORTS: Record<SortValue, EventSort> = {
 };
 
 const CATEGORY_VALUES = Object.values(EventCategory);
+const STATUS_VALUES = Object.values(EventStatus);
 
 const singleValue = (name: string) => z.string({ error: `${name} must be provided once.` });
 
@@ -119,6 +120,32 @@ export function parseListEventsQuery(query: unknown): ListPublishedEventsParams 
     to,
     categories: category === undefined ? undefined : [...new Set(category)],
     search: q,
+    sort: SORTS[sort ?? "startsAt"],
+  };
+}
+
+/** Same pagination and sort as `GET /events`, plus `status` (contract §4.4). No date filter: past events are included. */
+const listMyEventsQuerySchema = z.strictObject({
+  page: integerParam("page", 1, MAX_PAGE).optional(),
+  pageSize: integerParam("pageSize", 1, MAX_PAGE_SIZE).optional(),
+  status: singleValue("status")
+    .transform((value) => value.split(","))
+    .pipe(z.array(z.enum(EventStatus, { error: `status values must be among ${STATUS_VALUES.join(", ")}.` })))
+    .optional(),
+  sort: z.enum(SORT_VALUES, { error: `sort must be one of ${SORT_VALUES.join(", ")}.` }).optional(),
+});
+
+/** Parses `GET /me/events` query parameters. Unknown or invalid parameters raise `400 INVALID_QUERY_PARAM`. */
+export function parseListMyEventsQuery(query: unknown): ListOrganizerEventsParams {
+  const result = listMyEventsQuerySchema.safeParse(query);
+  if (!result.success) {
+    throw new InvalidQueryParamError(toFieldErrors(result.error));
+  }
+  const { page, pageSize, status, sort } = result.data;
+  return {
+    page: page ?? 1,
+    pageSize: pageSize ?? DEFAULT_PAGE_SIZE,
+    statuses: status === undefined ? undefined : [...new Set(status)],
     sort: SORTS[sort ?? "startsAt"],
   };
 }

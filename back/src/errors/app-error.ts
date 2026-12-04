@@ -76,3 +76,25 @@ export class UnauthenticatedError extends AppError {
     this.name = "UnauthenticatedError";
   }
 }
+
+export class EventNotEditableError extends AppError {
+  constructor() {
+    super(409, "EVENT_NOT_EDITABLE", "A cancelled event cannot be edited.");
+    this.name = "EventNotEditableError";
+  }
+}
+
+/** R6: the capacity of an event cannot drop below its confirmed registrations. */
+export class CapacityBelowConfirmedError extends AppError {
+  constructor(confirmedCount: number) {
+    super(409, "CAPACITY_BELOW_CONFIRMED", `capacity cannot be lower than confirmedCount (${confirmedCount}).`);
+    this.name = "CapacityBelowConfirmedError";
+  }
+}
+
+export class ForbiddenError extends AppError {
+  constructor(message = "Insufficient role or ownership.") {
+    super(403, "FORBIDDEN", message);
+    this.name = "ForbiddenError";
+  }
+}

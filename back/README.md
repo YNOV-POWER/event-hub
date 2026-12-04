@@ -58,14 +58,17 @@ src/
   modules/events/
     event.routes.ts       routes Express
     event.controller.ts   couche HTTP : parse la requête, appelle le service, sérialise
-    event.query.ts        validation des paramètres de GET /events
+    event.query.ts        validation des paramètres de GET /events et GET /me/events
+    event.schema.ts       schémas Zod des bodies de POST /events et PATCH /events/{id}
     event.presenter.ts    modèle -> ressource Event du contrat
-    event.service.ts      règles métier (visibilité DRAFT, pagination)
+    event.service.ts      règles métier (visibilité DRAFT, pagination, création en DRAFT, startsAt dans le futur,
+                          modification : propriété, statut, dates, R6)
     event.repository.ts   accès aux données (Prisma), seule couche qui connaît la base
     event.model.ts        types du domaine
   modules/auth/
     auth.routes.ts        routes Express (createAuthRouter, createMeRouter)
-    auth.middleware.ts    requireAuth : vérifie le jeton Bearer, sinon 401 UNAUTHENTICATED
+    auth.middleware.ts    requireAuth : vérifie le jeton Bearer (sinon 401) ; requireRole : vérifie le rôle (sinon 403) ;
+                          identifyCaller : lit un jeton facultatif sur une route publique (jamais de 401)
     auth.controller.ts    couche HTTP : valide le body, appelle le service, enveloppe la réponse dans { data }
     auth.schema.ts        schémas Zod de register et login
     auth.service.ts       hachage bcrypt, création de l'utilisateur, vérification des identifiants, signature et vérification du JWT
@@ -78,14 +81,17 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 | # | Route | Notes |
 |---|---|---|
 | E1 | `GET /api/events` | `PUBLISHED` uniquement, `from` = maintenant par défaut, filtres `from`, `to`, `category`, `q`, tri `sort`, pagination `page` / `pageSize`. Paramètre inconnu ou invalide : `400 INVALID_QUERY_PARAM` |
-| E2 | `GET /api/events/{id}` | `DRAFT` invisible (404) : la route ne lit pas encore le jeton, donc un `DRAFT` renvoie toujours 404, y compris à son organisateur. Id non UUID : 404 |
+| E2 | `GET /api/events/{id}` | Public. `PUBLISHED` et `CANCELLED` lisibles par tous ; `DRAFT` lisible par son seul organisateur (jeton facultatif), `404` pour tout autre appelant. Id non UUID : 404. Voir ci-dessous |
 | A1 | `POST /api/auth/register` | Crée un compte `PARTICIPANT` (US01). Ne connecte pas l'utilisateur |
 | A2 | `POST /api/auth/login` | Vérifie les identifiants et renvoie un jeton d'accès (US02) |
 | A3 | `GET /api/me` | Profil de l'utilisateur connecté (US02, US03). Jeton `Bearer` obligatoire |
+| E4 | `POST /api/events` | Crée un événement en `DRAFT` (US05). Rôle `ORGANIZER`. Voir ci-dessous |
+| E3 | `GET /api/me/events` | Événements de l'organisateur connecté, passés inclus (US05). Rôle `ORGANIZER`. Voir ci-dessous |
+| E5 | `PATCH /api/events/{id}` | Modifie un événement (US07). Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
 
-Les réponses de succès des routes `auth` et `me` sont enveloppées dans `{ "data": ... }`, conformément au contrat.
+Toutes les réponses de succès sont enveloppées dans `{ "data": ... }` (avec `meta` pour les listes), conformément au contrat.
 
-Les erreurs de validation (`422 VALIDATION_FAILED`) portent dans `errors` un code de champ stable : `MIN_LENGTH`, `MAX_LENGTH`, `INVALID_FORMAT`, `INVALID_TYPE`, `INVALID_VALUE` ou `UNKNOWN_FIELD`.
+Les erreurs de validation (`422 VALIDATION_FAILED`) portent dans `errors` un code de champ stable : `MIN_LENGTH`, `MAX_LENGTH`, `MIN_VALUE`, `MAX_VALUE`, `INVALID_FORMAT`, `INVALID_TYPE`, `INVALID_VALUE`, `INVALID_RANGE`, `NOT_IN_FUTURE` ou `UNKNOWN_FIELD`.
 
 ### `POST /api/auth/register`
 
@@ -142,7 +148,96 @@ Une route protégée est montée derrière le middleware `requireAuth(authServic
 | `200` | — | Corps : `{ "data": { id, email, displayName, role, createdAt } }` |
 | `401` | `UNAUTHENTICATED` | En-tête absent ou mal formé, jeton invalide, expiré, ou compte supprimé depuis l'émission du jeton |
 
-Le contrôle de rôle (`403 FORBIDDEN`, routes `ORG`) n'existe pas encore : aucune route implémentée n'en a besoin.
+Le contrôle de rôle se monte après `requireAuth` : `requireRole(UserRole.ORGANIZER)` renvoie `403 FORBIDDEN` si le rôle signé dans le jeton n'est pas dans la liste. Le rôle est lu dans le jeton, pas en base : un changement de rôle prend effet au prochain login (le jeton vit 1 heure). Dans `app.ts`, le couple `[requireAuth, requireRole(ORGANIZER)]` est partagé sous le nom `organizerOnly`.
+
+Une route publique dont la réponse dépend de l'appelant se monte derrière `identifyCaller(authService)` : un jeton valide fixe l'identité, lue avec `findAuthUser(res)` (`null` pour un appelant anonyme). Un en-tête absent, mal formé, ou un jeton invalide ou expiré laisse l'appelant anonyme, sans `401` : le contrat ne prévoit pas de `401` sur une route publique.
+
+### `GET /api/events/{id}`
+
+Route publique, montée derrière `identifyCaller`. Le jeton est facultatif.
+
+| Événement | Appelant | Réponse |
+|---|---|---|
+| `PUBLISHED` ou `CANCELLED` | Tous, avec ou sans jeton | `200` |
+| `DRAFT` | Son organisateur, avec un jeton valide | `200` |
+| `DRAFT` | Anonyme, autre utilisateur, ou jeton invalide ou expiré | `404 NOT_FOUND` (l'existence du brouillon n'est pas révélée) |
+| Inexistant ou id non UUID | Tous | `404 NOT_FOUND` |
+
+Un organisateur dont le jeton a expiré reçoit donc `404` sur son propre brouillon : le front doit le reconnecter, pas conclure que l'événement n'existe pas.
+
+### `POST /api/events`
+
+Rôle `ORGANIZER`. Corps JSON :
+
+```json
+{
+  "title": "TypeScript Workshop",
+  "description": "Hands-on session.",
+  "category": "WORKSHOP",
+  "location": "Hub Central, 12 rue de la République, Lyon",
+  "startsAt": "2026-12-10T18:00:00Z",
+  "endsAt": "2026-12-10T21:00:00Z",
+  "capacity": 30
+}
+```
+
+| Champ | Règle | Code de champ si invalide |
+|---|---|---|
+| `title` | 3 à 120 caractères, espaces retirés | `MIN_LENGTH`, `MAX_LENGTH` |
+| `description` | 0 à 5000 caractères, facultatif (défaut `""`) | `MAX_LENGTH` |
+| `category` | `CONFERENCE`, `WORKSHOP`, `CONCERT` ou `OTHER` | `INVALID_VALUE` |
+| `location` | 1 à 200 caractères, espaces retirés | `MIN_LENGTH`, `MAX_LENGTH` |
+| `startsAt` | ISO 8601 UTC avec `Z`, dans le futur | `INVALID_FORMAT`, `NOT_IN_FUTURE` |
+| `endsAt` | ISO 8601 UTC avec `Z`, strictement après `startsAt` | `INVALID_FORMAT`, `INVALID_RANGE` |
+| `capacity` | entier, `>= 1` (R1), `<= 2147483647` (type `integer` de PostgreSQL) | `INVALID_TYPE`, `MIN_VALUE`, `MAX_VALUE` |
+
+L'événement est toujours créé en `DRAFT` et l'organisateur est celui du jeton. Tout champ inconnu est refusé (`422 UNKNOWN_FIELD`), y compris `status`, `organizerId` et `organizer`.
+
+| Statut | Code | Cas |
+|---|---|---|
+| `201` | — | Corps : `{ "data": Event }`. Header `Location: /api/events/{id}` |
+| `401` | `UNAUTHENTICATED` | Jeton absent ou invalide (vérifié avant le corps) |
+| `403` | `FORBIDDEN` | Jeton valide mais rôle autre que `ORGANIZER` (vérifié avant le corps) |
+| `422` | `VALIDATION_FAILED` | Corps invalide, `errors` liste chaque champ fautif |
+
+`Location` pointe vers `GET /api/events/{id}` (E2), lisible par l'organisateur avec le même jeton.
+
+### `GET /api/me/events`
+
+Rôle `ORGANIZER`. Même pagination (`page`, `pageSize`) et même tri (`sort`) que `GET /api/events`, avec un filtre `status` (une ou plusieurs valeurs parmi `DRAFT`, `PUBLISHED`, `CANCELLED`, séparées par des virgules). Pas de filtre de date implicite : les événements passés sont inclus. Sans `status`, tous les statuts sont renvoyés.
+
+Paramètre inconnu (`from`, `category`… ne sont pas acceptés ici) ou invalide : `400 INVALID_QUERY_PARAM`. Sans jeton : `401`, rôle insuffisant : `403`. Corps de succès : `{ "data": Event[], "meta": { page, pageSize, totalItems, totalPages } }`.
+
+### `PATCH /api/events/{id}`
+
+Rôle `ORGANIZER`, propriétaire de l'événement. Le corps contient tout ou partie des champs modifiables : `title`, `description`, `category`, `location`, `startsAt`, `endsAt`, `capacity`. Un champ absent reste inchangé ; `null` est refusé (`INVALID_TYPE`, pour vider la description envoyer `""`). Les règles de chaque champ sont celles de `POST /api/events`. Tout autre champ est refusé (`422 UNKNOWN_FIELD`), y compris `status` (modifié par la publication et l'annulation) et `organizerId`. Un corps vide `{}` ne modifie rien et renvoie `200` avec l'événement.
+
+```json
+{ "title": "TypeScript Workshop (advanced)", "capacity": 40 }
+```
+
+Règles qui dépendent de l'événement stocké :
+
+| Règle | Code de champ |
+|---|---|
+| Un nouveau `startsAt` doit être dans le futur. Renvoyer la valeur stockée est accepté : un événement passé reste modifiable | `startsAt` : `NOT_IN_FUTURE` |
+| Après modification, `endsAt` reste strictement après `startsAt`. L'erreur porte sur `endsAt` s'il est envoyé, sinon sur `startsAt` | `INVALID_RANGE` |
+
+Les contrôles s'enchaînent dans cet ordre, la première erreur l'emporte :
+
+| Statut | Code | Cas |
+|---|---|---|
+| `401` | `UNAUTHENTICATED` | Jeton absent ou invalide |
+| `403` | `FORBIDDEN` | Rôle autre que `ORGANIZER` |
+| `422` | `VALIDATION_FAILED` | Champ invalide ou inconnu (règles propres à chaque champ) |
+| `404` | `NOT_FOUND` | Événement inexistant, id non UUID, ou `DRAFT` d'un autre organisateur (existence non révélée) |
+| `403` | `FORBIDDEN` | Événement `PUBLISHED` ou `CANCELLED` d'un autre organisateur |
+| `409` | `EVENT_NOT_EDITABLE` | Événement `CANCELLED` |
+| `422` | `VALIDATION_FAILED` | Règles de dates ci-dessus |
+| `409` | `CAPACITY_BELOW_CONFIRMED` | `capacity` inférieure au nombre d'inscriptions confirmées (R6) |
+| `200` | — | Corps : `{ "data": Event }` avec les valeurs à jour |
+
+Les contrôles de propriété, de statut, de dates et de R6 sont faits sur l'événement relu sous verrou de ligne (`SELECT … FOR UPDATE`), dans la même transaction que l'écriture : son statut et son `confirmedCount` ne peuvent pas changer entre la vérification et la mise à jour. Au Sprint 2, la création ou la confirmation d'une inscription devra prendre le même verrou avant de compter les places, sinon R6 peut être contourné.
 
 ## Erreurs (RFC 9457)
 
@@ -175,6 +270,9 @@ Erreurs applicatives disponibles dans `src/errors/app-error.ts` :
 | `EmailAlreadyUsedError` | 409 | `EMAIL_ALREADY_USED` |
 | `InvalidCredentialsError` | 401 | `INVALID_CREDENTIALS` |
 | `UnauthenticatedError` | 401 | `UNAUTHENTICATED` |
+| `ForbiddenError` | 403 | `FORBIDDEN` |
+| `EventNotEditableError` | 409 | `EVENT_NOT_EDITABLE` |
+| `CapacityBelowConfirmedError` | 409 | `CAPACITY_BELOW_CONFIRMED` |
 
 Pour en ajouter une, déclarer son code dans `ErrorCode` puis créer une classe qui étend `AppError` : le gestionnaire d'erreurs la sérialise sans modification.
 
@@ -190,4 +288,8 @@ Contraintes `CHECK` ajoutées à la main dans la migration (non exprimables dans
 
 6 utilisateurs (2 organisateurs, 4 participants), 13 événements (publiés, brouillons, annulé, passé, un complet avec liste d'attente) et 11 inscriptions. Les dates sont relatives au moment du seed.
 
-Le login existe, mais les comptes seedés ont encore un `password_hash` factice : ils ne peuvent pas se connecter tant que le seed n'a pas été mis à jour avec de vrais hashes bcrypt (mot de passe de développement d'au moins 12 caractères). Pour tester le login, utiliser un compte créé via `POST /api/auth/register`.
+Le login existe, mais les comptes seedés ont encore un `password_hash` factice : ils ne peuvent pas se connecter tant que le seed n'a pas été mis à jour avec de vrais hashes bcrypt (mot de passe de développement d'au moins 12 caractères). Pour tester le login, utiliser un compte créé via `POST /api/auth/register`. Pour tester les routes `ORGANIZER`, promouvoir ce compte en base puis se reconnecter (le rôle est signé dans le jeton) :
+
+```bash
+docker compose exec db psql -U eventhub -d eventhub -c "UPDATE users SET role = 'ORGANIZER' WHERE email = 'linus@example.com';"
+```

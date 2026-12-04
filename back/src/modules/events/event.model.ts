@@ -43,3 +43,30 @@ export interface EventPage {
   items: EventDetails[];
   total: number;
 }
+
+/** Fields an organizer provides to create an event (E4). Status and organizer are set by the server. */
+export interface NewEventInput {
+  title: string;
+  description: string;
+  category: EventCategory;
+  location: string;
+  startsAt: Date;
+  endsAt: Date;
+  capacity: number;
+}
+
+/** Fields an organizer changes on an existing event (E5). An absent field is left unchanged. */
+export type EventChanges = Partial<NewEventInput>;
+
+export interface NewEventData extends NewEventInput {
+  organizerId: string;
+  status: EventStatus;
+}
+
+export interface OrganizerEventsCriteria {
+  organizerId: string;
+  statuses: readonly EventStatus[] | undefined;
+  sort: EventSort;
+  offset: number;
+  limit: number;
+}

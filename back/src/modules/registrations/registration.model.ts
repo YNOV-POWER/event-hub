@@ -56,3 +56,33 @@ export interface LockedEventSnapshot {
   capacity: number;
   organizerId: string;
 }
+
+/** Lightweight event metadata needed to authorize organizer access on event registrations. */
+export interface EventOwnershipSummary {
+  id: string;
+  title: string;
+  status: EventStatus;
+  organizerId: string;
+}
+
+export interface EventRegistrantDetails {
+  id: string;
+  userId: string;
+  displayName: string;
+  email: string;
+  status: RegistrationStatus;
+  position: number | null;
+  createdAt: Date;
+}
+
+export interface EventRegistrationsCriteria {
+  eventId: string;
+  statuses: readonly RegistrationStatus[];
+  offset: number;
+  limit: number;
+}
+
+export interface EventRegistrationsPage {
+  items: EventRegistrantDetails[];
+  total: number;
+}

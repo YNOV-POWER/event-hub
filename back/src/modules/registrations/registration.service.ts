@@ -6,8 +6,18 @@ import {
   NotFoundError,
   RegistrationClosedError,
 } from "../../errors/app-error.js";
-import type { MyRegistrationDetails, RegistrationRecord } from "./registration.model.js";
-import type { ListMyRegistrationsParams } from "./registration.query.js";
+import { formatEventRegistrantsCsv, toCsvFilenameSlug } from "./registration.csv.js";
+import type {
+  EventOwnershipSummary,
+  EventRegistrantDetails,
+  MyRegistrationDetails,
+  RegistrationRecord,
+} from "./registration.model.js";
+import type {
+  ExportEventRegistrationsParams,
+  ListEventRegistrationsParams,
+  ListMyRegistrationsParams,
+} from "./registration.query.js";
 import type { RegistrationRepository } from "./registration.repository.js";
 
 export interface PaginatedMyRegistrations {
@@ -16,6 +26,19 @@ export interface PaginatedMyRegistrations {
   pageSize: number;
   totalItems: number;
   totalPages: number;
+}
+
+export interface PaginatedEventRegistrants {
+  items: EventRegistrantDetails[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export interface EventRegistrantsCsvExport {
+  filename: string;
+  csv: string;
 }
 
 export class RegistrationService {
@@ -115,5 +138,65 @@ export class RegistrationService {
       totalItems: total,
       totalPages: Math.ceil(total / params.pageSize),
     };
+  }
+
+  /**
+   * Paginated list of an event's registrants, restricted strictly to the owning organizer.
+   */
+  async listEventRegistrations(
+    eventId: string,
+    organizerId: string,
+    params: ListEventRegistrationsParams,
+  ): Promise<PaginatedEventRegistrants> {
+    await this.requireOwnedEvent(eventId, organizerId);
+
+    const { items, total } = await this.registrations.findByEvent({
+      eventId,
+      statuses: params.statuses,
+      offset: (params.page - 1) * params.pageSize,
+      limit: params.pageSize,
+    });
+
+    return {
+      items,
+      page: params.page,
+      pageSize: params.pageSize,
+      totalItems: total,
+      totalPages: Math.ceil(total / params.pageSize),
+    };
+  }
+
+  /**
+   * Exports all matching registrants of an event as a formula-injection-safe UTF-8 CSV file,
+   * restricted strictly to the owning organizer.
+   */
+  async exportEventRegistrationsCsv(
+    eventId: string,
+    organizerId: string,
+    params: ExportEventRegistrationsParams,
+  ): Promise<EventRegistrantsCsvExport> {
+    const event = await this.requireOwnedEvent(eventId, organizerId);
+    const items = await this.registrations.findAllByEvent(event.id, params.statuses);
+    return {
+      filename: `registrations-${toCsvFilenameSlug(event.title)}.csv`,
+      csv: formatEventRegistrantsCsv(items),
+    };
+  }
+
+  private async requireOwnedEvent(
+    eventId: string,
+    organizerId: string,
+  ): Promise<EventOwnershipSummary> {
+    const event = await this.registrations.findEventOwnership(eventId);
+    if (event === null) {
+      throw new NotFoundError("Event not found.");
+    }
+    if (event.organizerId !== organizerId) {
+      if (event.status === EventStatus.DRAFT) {
+        throw new NotFoundError("Event not found.");
+      }
+      throw new ForbiddenError("Only the organizer of this event can access its registrations.");
+    }
+    return event;
   }
 }

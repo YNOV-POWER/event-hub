@@ -87,7 +87,10 @@ export function createApp({ prisma, jwtSecret, security }: AppDependencies): Exp
   const registrationController = new RegistrationController(
     new RegistrationService(new PrismaRegistrationRepository(prisma)),
   );
-  app.use(API_BASE_PATH, createRegistrationRouter(registrationController, authenticate));
+  app.use(
+    API_BASE_PATH,
+    createRegistrationRouter(registrationController, authenticate, organizerOnly),
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

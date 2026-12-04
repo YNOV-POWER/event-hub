@@ -7,8 +7,10 @@ info:
 
     Ce document ne décrit que les endpoints implémentés : **E1** `GET /events`, **E2** `GET /events/{id}`,
     **E3** `GET /me/events`, **E4** `POST /events`, **E5** `PATCH /events/{id}`, **A1** `POST /auth/register`,
-    **A2** `POST /auth/login`, **A3** `GET /me`, ainsi que les inscriptions participant
-    (`POST /events/{id}/registrations`, `DELETE /events/{id}/registrations/me` et `GET /me/registrations`).
+    **A2** `POST /auth/login`, **A3** `GET /me`, les inscriptions participant
+    (`POST /events/{id}/registrations`, `DELETE /events/{id}/registrations/me` et `GET /me/registrations`)
+    et la vue organisateur des inscrits (`GET /events/{id}/registrations` et
+    `GET /events/{id}/registrations/export`).
 
     **Authentification** : `POST /auth/login` renvoie un jeton d'accès (JWT HS256, valable 1 heure).
     Les routes protégées l'attendent dans le header `Authorization: Bearer <accessToken>` ; sans jeton
@@ -31,7 +33,9 @@ tags:
   - name: Events
     description: Catalogue public, création et modification d'un événement, événements de l'organisateur connecté.
   - name: Registrations
-    description: Inscription aux événements, désinscription et liste des inscriptions du participant connecté.
+    description: |
+      Inscription aux événements, désinscription, liste des inscriptions du participant connecté, et liste
+      ou export CSV des inscrits d'un événement pour son organisateur.
   - name: Auth
     description: Création de compte, connexion et profil de l'utilisateur connecté.
 paths:
@@ -574,6 +578,50 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
   /events/{id}/registrations:
+    get:
+      tags: [Registrations]
+      operationId: listEventRegistrations
+      summary: Inscrits d'un événement (organisateur propriétaire)
+      description: |
+        Réservé au rôle `ORGANIZER`, propriétaire de l'événement. Renvoie la liste paginée des inscrits avec
+        `displayName`, `email`, `status`, `position` et date d'inscription.
+
+        - Sans `status`, seules les inscriptions actives sont renvoyées (`CONFIRMED` et `WAITLISTED`).
+        - Tri : confirmés puis liste d'attente (par `position`), puis date d'inscription.
+        - Autorisation : `401` sans jeton, `403` pour un participant ou pour l'organisateur d'un autre
+          événement `PUBLISHED` / `CANCELLED`, `404` pour un `DRAFT` d'un autre organisateur ou un id inconnu.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/RegistrationStatus"
+      responses:
+        "200":
+          description: Page des inscrits de l'événement.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventRegistrantsResponse"
+        "400":
+          $ref: "#/components/responses/InvalidQueryParam"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       tags: [Registrations]
       operationId: registerToEvent
@@ -633,6 +681,57 @@ paths:
           $ref: "#/components/responses/RegistrationConflict"
         "422":
           $ref: "#/components/responses/RegistrationUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /events/{id}/registrations/export:
+    get:
+      tags: [Registrations]
+      operationId: exportEventRegistrationsCsv
+      summary: Export CSV des inscrits (organisateur propriétaire)
+      description: |
+        Mêmes règles d'autorisation et même filtre `status` que `GET /events/{id}/registrations`, sans
+        pagination. Fichier UTF-8 (avec BOM), séparateur `,`, fins de ligne CRLF, colonnes
+        `displayName,email,status,position,createdAt`.
+
+        **Protection contre l'injection de formules** : toute cellule commençant par `=`, `+`, `-`, `@`,
+        une tabulation ou un retour chariot est préfixée par `'` pour être traitée comme du texte par les
+        tableurs. Les cellules contenant `"`, `,`, `;` ou un saut de ligne sont entourées de guillemets.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/RegistrationStatus"
+      responses:
+        "200":
+          description: Fichier CSV des inscrits.
+          headers:
+            Content-Disposition:
+              description: '`attachment; filename="registrations-<slug-du-titre>.csv"`'
+              schema:
+                type: string
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            text/csv:
+              schema:
+                type: string
+              example: |
+                displayName,email,status,position,createdAt
+                Ada,ada@example.com,CONFIRMED,,2026-11-20T09:12:00.000Z
+                Hedy,hedy@example.com,WAITLISTED,1,2026-11-21T10:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidQueryParam"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
   /events/{id}/registrations/me:
@@ -1299,6 +1398,48 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MyRegistrationItem"
+        meta:
+          $ref: "#/components/schemas/PaginationMeta"
+    EventRegistrant:
+      type: object
+      description: Inscrit d'un événement, visible uniquement par l'organisateur propriétaire.
+      required: [id, userId, displayName, email, status, position, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        email:
+          type: string
+          format: email
+        status:
+          $ref: "#/components/schemas/RegistrationStatus"
+        position:
+          type: ["integer", "null"]
+          description: Rang dans la liste d'attente, `null` hors liste d'attente.
+        createdAt:
+          type: string
+          format: date-time
+      example:
+        id: 00000000-0000-4000-8300-000000000001
+        userId: 00000000-0000-4000-8100-000000000003
+        displayName: Ada
+        email: ada@example.com
+        status: CONFIRMED
+        position: null
+        createdAt: "2026-11-20T09:12:00.000Z"
+    EventRegistrantsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/EventRegistrant"
         meta:
           $ref: "#/components/schemas/PaginationMeta"
 

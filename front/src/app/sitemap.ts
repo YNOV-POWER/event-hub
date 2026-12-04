@@ -1,21 +1,22 @@
 import type { MetadataRoute } from "next";
+import { api, type EventItem } from "@/api/client";
 
 const BASE = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
-export const revalidate = 3600; // régénéré toutes les heures
+export const revalidate = 3600;
 
-type EventItem = { id: string; updatedAt?: string };
-
-async function getEvents(): Promise<EventItem[]> {
+async function getAllEvents(): Promise<EventItem[]> {
+    const all: EventItem[] = [];
     try {
-        const res = await fetch(`${API}/events`);
-        if (!res.ok) return [];
-        const data = await res.json();
-        return Array.isArray(data) ? data : data.items ?? data.data ?? [];
+        for (let page = 1; page <= 50; page++) {
+            const res = await api.listEvents({ page, pageSize: 100 });
+            all.push(...res.data);
+            if (page >= res.meta.totalPages) break;
+        }
     } catch {
-        return [];
+        // API indisponible au build : on garde les pages fixes
     }
+    return all;
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
@@ -24,9 +25,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         lastModified: new Date(),
     }));
 
-    const events = (await getEvents()).map((e) => ({
+    const events = (await getAllEvents()).map((e) => ({
         url: `${BASE}/events/${e.id}`,
-        lastModified: e.updatedAt ? new Date(e.updatedAt) : new Date(),
+        lastModified: e.updatedAt ? new Date(e.updatedAt) : undefined,
     }));
 
     return [...statics, ...events];

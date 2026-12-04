@@ -7,7 +7,8 @@ info:
 
     Ce document ne décrit que les endpoints implémentés : **E1** `GET /events`, **E2** `GET /events/{id}`,
     **E3** `GET /me/events`, **E4** `POST /events`, **E5** `PATCH /events/{id}`, **A1** `POST /auth/register`,
-    **A2** `POST /auth/login` et **A3** `GET /me`.
+    **A2** `POST /auth/login`, **A3** `GET /me`, ainsi que les inscriptions participant
+    (`POST /events/{id}/registrations`, `DELETE /events/{id}/registrations/me` et `GET /me/registrations`).
 
     **Authentification** : `POST /auth/login` renvoie un jeton d'accès (JWT HS256, valable 1 heure).
     Les routes protégées l'attendent dans le header `Authorization: Bearer <accessToken>` ; sans jeton
@@ -25,6 +26,8 @@ servers:
 tags:
   - name: Events
     description: Catalogue public, création et modification d'un événement, événements de l'organisateur connecté.
+  - name: Registrations
+    description: Inscription aux événements, désinscription et liste des inscriptions du participant connecté.
   - name: Auth
     description: Création de compte, connexion et profil de l'utilisateur connecté.
 paths:
@@ -554,6 +557,126 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+  /events/{id}/registrations:
+    post:
+      tags: [Registrations]
+      operationId: registerToEvent
+      summary: S'inscrire à un événement
+      description: |
+        Inscrit l'utilisateur authentifié à un événement `PUBLISHED` à venir en réservant une place de
+        façon atomique (`SELECT ... FOR UPDATE` sur la ligne `events`).
+
+        - L'organisateur propriétaire de l'événement ne peut pas s'y inscrire (`403 FORBIDDEN`).
+        - Événement non `PUBLISHED`, déjà commencé ou terminé → `422 REGISTRATION_CLOSED`.
+        - Utilisateur déjà inscrit (`CONFIRMED` ou `WAITLISTED`) → `409 ALREADY_REGISTERED` (aucun doublon créé).
+        - Plus aucune place disponible (`confirmedCount >= capacity`) → `409 EVENT_FULL`.
+        - Une inscription précédemment `CANCELLED` est réactivée si une place est disponible.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Clé UUID optionnelle générée côté Front.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRegistrationRequest"
+      responses:
+        "201":
+          description: Inscription confirmée.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationResponse"
+        "400":
+          $ref: "#/components/responses/MalformedRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RegistrationConflict"
+        "422":
+          $ref: "#/components/responses/RegistrationUnprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /events/{id}/registrations/me:
+    delete:
+      tags: [Registrations]
+      operationId: cancelMyRegistration
+      summary: Se désinscrire d'un événement
+      description: |
+        Annule l'inscription de l'utilisateur authentifié et libère la place de façon atomique.
+        Opération idempotente : un appel répété ou sans inscription préalable renvoie `204`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Désinscription effectuée.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /me/registrations:
+    get:
+      tags: [Registrations]
+      operationId: listMyRegistrations
+      summary: Liste paginée de mes inscriptions
+      description: |
+        Retourne les inscriptions (à venir et passées) de l'utilisateur connecté avec le résumé de
+        chaque événement et les métadonnées de pagination.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/RegistrationStatus"
+        - $ref: "#/components/parameters/RegistrationTimeframe"
+      responses:
+        "200":
+          description: Page d'inscriptions de l'utilisateur connecté.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyRegistrationsResponse"
+        "400":
+          $ref: "#/components/responses/InvalidQueryParam"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
 
 components:
   securitySchemes:
@@ -641,6 +764,21 @@ components:
         Valeurs : `DRAFT`, `PUBLISHED`, `CANCELLED`. Absent : tous les statuts.
       schema:
         type: string
+    RegistrationStatus:
+      name: status
+      in: query
+      description: Un ou plusieurs statuts d'inscription séparés par des virgules (`CONFIRMED,CANCELLED`).
+      schema:
+        type: string
+      example: CONFIRMED,WAITLISTED
+    RegistrationTimeframe:
+      name: timeframe
+      in: query
+      description: Filtre temporel optionnel (`upcoming`, `past` ou `all`).
+      schema:
+        type: string
+        enum: [upcoming, past, all]
+        default: all
 
   schemas:
     EventCategory:
@@ -991,6 +1129,9 @@ components:
         - INVALID_STATE_TRANSITION
         - EVENT_NOT_EDITABLE
         - CAPACITY_BELOW_CONFIRMED
+        - ALREADY_REGISTERED
+        - EVENT_FULL
+        - REGISTRATION_CLOSED
         - VALIDATION_FAILED
         - TOO_MANY_REQUESTS
         - INTERNAL_ERROR
@@ -1025,6 +1166,113 @@ components:
           description: Présent uniquement pour les erreurs de validation.
           items:
             $ref: "#/components/schemas/FieldError"
+    RegistrationStatus:
+      type: string
+      enum: [CONFIRMED, WAITLISTED, CANCELLED]
+    CreateRegistrationRequest:
+      type: object
+      additionalProperties: false
+      description: Corps optionnel compatible avec le formulaire Front ; l'identité provient toujours du jeton JWT.
+      properties:
+        participantName:
+          type: string
+          minLength: 2
+          maxLength: 80
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        notes:
+          type: string
+          maxLength: 300
+    Registration:
+      type: object
+      required: [id, eventId, userId, status, position, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/RegistrationStatus"
+        position:
+          type: ["integer", "null"]
+        createdAt:
+          type: string
+          format: date-time
+      example:
+        id: 00000000-0000-4000-8300-000000000099
+        eventId: 00000000-0000-4000-8200-000000000001
+        userId: 00000000-0000-4000-8100-000000000003
+        status: CONFIRMED
+        position: null
+        createdAt: "2026-12-04T09:30:00.000Z"
+    RegistrationResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/Registration"
+    MyRegistrationEventSummary:
+      type: object
+      required: [id, title, description, category, location, startsAt, endsAt, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        category:
+          $ref: "#/components/schemas/EventCategory"
+        location:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        status:
+          $ref: "#/components/schemas/EventStatus"
+    MyRegistrationItem:
+      type: object
+      required: [id, eventId, status, position, promotedAt, createdAt, event]
+      properties:
+        id:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/RegistrationStatus"
+        position:
+          type: ["integer", "null"]
+        promotedAt:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        event:
+          $ref: "#/components/schemas/MyRegistrationEventSummary"
+    MyRegistrationsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/MyRegistrationItem"
+        meta:
+          $ref: "#/components/schemas/PaginationMeta"
 
   responses:
     InvalidQueryParam:
@@ -1138,7 +1386,7 @@ components:
             code: UNAUTHENTICATED
             requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
     Forbidden:
-      description: Jeton valide, mais rôle insuffisant pour cette route.
+      description: Jeton valide, mais rôle ou propriété insuffisants pour cette action.
       headers:
         X-Request-Id:
           $ref: "#/components/headers/X-Request-Id"
@@ -1146,14 +1394,27 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
-          example:
-            type: /problems/forbidden
-            title: Forbidden
-            status: 403
-            detail: Organizer role required.
-            instance: /api/me/events
-            code: FORBIDDEN
-            requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+          examples:
+            organizerRoleRequired:
+              summary: Route réservée au rôle ORGANIZER
+              value:
+                type: /problems/forbidden
+                title: Forbidden
+                status: 403
+                detail: Organizer role required.
+                instance: /api/me/events
+                code: FORBIDDEN
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+            ownEventRegistration:
+              summary: Organisateur qui s'inscrit à son propre événement
+              value:
+                type: /problems/forbidden
+                title: Forbidden
+                status: 403
+                detail: Organizers cannot register for their own events.
+                instance: /api/events/00000000-0000-4000-8200-000000000001/registrations
+                code: FORBIDDEN
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
     InternalError:
       description: Erreur serveur non prévue. Aucun détail interne n'est exposé.
       headers:
@@ -1171,3 +1432,67 @@ components:
             instance: /api/events
             code: INTERNAL_ERROR
             requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+    RegistrationConflict:
+      description: Conflit métier lors de l'inscription (`ALREADY_REGISTERED` ou `EVENT_FULL`).
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            alreadyRegistered:
+              summary: Déjà inscrit
+              value:
+                type: /problems/already-registered
+                title: Already registered
+                status: 409
+                detail: Participant is already registered for this event.
+                instance: /api/events/00000000-0000-4000-8200-000000000001/registrations
+                code: ALREADY_REGISTERED
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+            eventFull:
+              summary: Événement complet
+              value:
+                type: /problems/event-full
+                title: Event is full
+                status: 409
+                detail: No remaining seats for this event.
+                instance: /api/events/00000000-0000-4000-8200-000000000003/registrations
+                code: EVENT_FULL
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+    RegistrationUnprocessable:
+      description: Inscriptions closes (`REGISTRATION_CLOSED`) ou validation du corps refusée (`VALIDATION_FAILED`).
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            registrationClosed:
+              summary: Événement non publié, déjà commencé ou terminé
+              value:
+                type: /problems/registration-closed
+                title: Registration closed
+                status: 422
+                detail: Registrations are closed for this event.
+                instance: /api/events/00000000-0000-4000-8200-000000000012/registrations
+                code: REGISTRATION_CLOSED
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+            validationFailed:
+              summary: Champ invalide ou inconnu dans le corps
+              value:
+                type: /problems/validation-failed
+                title: Validation failed
+                status: 422
+                detail: Request validation failed.
+                instance: /api/events/00000000-0000-4000-8200-000000000001/registrations
+                code: VALIDATION_FAILED
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                errors:
+                  - field: email
+                    code: INVALID_FORMAT
+                    message: Invalid email address

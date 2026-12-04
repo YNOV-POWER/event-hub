@@ -1,0 +1,119 @@
+import { EventStatus, RegistrationStatus } from "../../../generated/prisma/enums.js";
+import {
+  AlreadyRegisteredError,
+  EventFullError,
+  ForbiddenError,
+  NotFoundError,
+  RegistrationClosedError,
+} from "../../errors/app-error.js";
+import type { MyRegistrationDetails, RegistrationRecord } from "./registration.model.js";
+import type { ListMyRegistrationsParams } from "./registration.query.js";
+import type { RegistrationRepository } from "./registration.repository.js";
+
+export interface PaginatedMyRegistrations {
+  items: MyRegistrationDetails[];
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export class RegistrationService {
+  constructor(
+    private readonly registrations: RegistrationRepository,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /**
+   * Registers an authenticated user to an event while holding an exclusive row lock on the event,
+   * guaranteeing that `confirmedCount` never exceeds `capacity` under concurrency.
+   */
+  async registerToEvent(eventId: string, userId: string): Promise<RegistrationRecord> {
+    return this.registrations.withLockedEvent(eventId, async (event, tx) => {
+      if (event === null) {
+        throw new NotFoundError("Event not found.");
+      }
+
+      // A DRAFT belonging to another organizer is hidden as 404, not 422, so its existence is not revealed.
+      if (event.status === EventStatus.DRAFT && event.organizerId !== userId) {
+        throw new NotFoundError("Event not found.");
+      }
+
+      // An organizer cannot register as a participant for their own event.
+      if (event.organizerId === userId) {
+        throw new ForbiddenError("Organizers cannot register for their own events.");
+      }
+
+      const currentTime = this.now();
+
+      // Event must be PUBLISHED and not yet started or ended.
+      if (
+        event.status !== EventStatus.PUBLISHED ||
+        event.startsAt <= currentTime ||
+        event.endsAt <= currentTime
+      ) {
+        throw new RegistrationClosedError();
+      }
+
+      const existing = await tx.findByUser(userId);
+      if (existing !== null && existing.status !== RegistrationStatus.CANCELLED) {
+        throw new AlreadyRegisteredError();
+      }
+
+      // Atomic capacity check while holding `SELECT ... FOR UPDATE` on the event row.
+      const confirmedCount = await tx.countConfirmed();
+      if (confirmedCount >= event.capacity) {
+        throw new EventFullError();
+      }
+
+      if (existing !== null) {
+        return tx.reactivateAsConfirmed(existing.id, currentTime);
+      }
+
+      return tx.createConfirmed(userId, currentTime);
+    });
+  }
+
+  /**
+   * Cancels the caller's registration idempotently and frees the seat atomically.
+   */
+  async cancelMyRegistration(eventId: string, userId: string): Promise<void> {
+    await this.registrations.withLockedEvent(eventId, async (event, tx) => {
+      if (event === null || (event.status === EventStatus.DRAFT && event.organizerId !== userId)) {
+        throw new NotFoundError("Event not found.");
+      }
+
+      const existing = await tx.findByUser(userId);
+      if (existing === null || existing.status === RegistrationStatus.CANCELLED) {
+        return;
+      }
+
+      await tx.cancel(existing.id);
+    });
+  }
+
+  /**
+   * Paginated list of the authenticated user's registrations (upcoming and past).
+   */
+  async listMyRegistrations(
+    userId: string,
+    params: ListMyRegistrationsParams,
+  ): Promise<PaginatedMyRegistrations> {
+    const { items, total } = await this.registrations.findByUser({
+      userId,
+      statuses: params.statuses,
+      timeframe: params.timeframe,
+      now: this.now(),
+      offset: (params.page - 1) * params.pageSize,
+      limit: params.pageSize,
+    });
+
+    return {
+      items,
+      page: params.page,
+      pageSize: params.pageSize,
+      totalItems: total,
+      totalPages: Math.ceil(total / params.pageSize),
+    };
+  }
+}

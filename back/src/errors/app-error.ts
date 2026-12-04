@@ -10,6 +10,9 @@ export type ErrorCode =
   | "INVALID_STATE_TRANSITION"
   | "EVENT_NOT_EDITABLE"
   | "CAPACITY_BELOW_CONFIRMED"
+  | "ALREADY_REGISTERED"
+  | "EVENT_FULL"
+  | "REGISTRATION_CLOSED"
   | "VALIDATION_FAILED"
   | "TOO_MANY_REQUESTS"
   | "INTERNAL_ERROR";
@@ -93,8 +96,29 @@ export class CapacityBelowConfirmedError extends AppError {
 }
 
 export class ForbiddenError extends AppError {
-  constructor(message = "Insufficient role or ownership.") {
+  constructor(message = "You do not have permission to perform this action.") {
     super(403, "FORBIDDEN", message);
     this.name = "ForbiddenError";
+  }
+}
+
+export class AlreadyRegisteredError extends AppError {
+  constructor() {
+    super(409, "ALREADY_REGISTERED", "Participant is already registered for this event.");
+    this.name = "AlreadyRegisteredError";
+  }
+}
+
+export class EventFullError extends AppError {
+  constructor() {
+    super(409, "EVENT_FULL", "No remaining seats for this event.");
+    this.name = "EventFullError";
+  }
+}
+
+export class RegistrationClosedError extends AppError {
+  constructor(message = "Registrations are closed for this event.") {
+    super(422, "REGISTRATION_CLOSED", message);
+    this.name = "RegistrationClosedError";
   }
 }

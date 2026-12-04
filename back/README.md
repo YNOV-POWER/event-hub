@@ -37,7 +37,7 @@ Validées au démarrage dans `src/config/env.ts` : le serveur refuse de démarre
 | `docker compose logs -f back` | Logs de l'API |
 | `docker compose down` | Arrête la stack (ajouter `-v` supprime aussi les données PostgreSQL) |
 
-Sur l'hôte (après `npm ci` et `npm run prisma:generate`) : `npm run typecheck`, `npm run lint`, `npm run build`. Sans `prisma:generate`, le dossier `generated/prisma` n'existe pas et TypeScript comme ESLint remontent des centaines d'erreurs sans rapport avec le code.
+Sur l'hôte (après `npm ci` et `npm run prisma:generate`) : `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` (nécessite `DATABASE_URL` pointant vers PostgreSQL migré). Sans `prisma:generate`, le dossier `generated/prisma` n'existe pas et TypeScript comme ESLint remontent des centaines d'erreurs sans rapport avec le code.
 
 > Les dépendances (`bcrypt`, `jose`, `zod`…) doivent être déclarées dans `package.json` et installées au build de l'image. Ne pas les installer avec `docker exec ... npm i` : elles seraient perdues à la prochaine reconstruction. Ajouter une dépendance depuis `back/` sur l'hôte, puis `docker compose up -d --build back`.
 
@@ -72,6 +72,15 @@ src/
     auth.controller.ts    couche HTTP : valide le body, appelle le service, enveloppe la réponse dans { data }
     auth.schema.ts        schémas Zod de register et login
     auth.service.ts       hachage bcrypt, création de l'utilisateur, vérification des identifiants, signature et vérification du JWT
+  modules/registrations/
+    registration.routes.ts      routes Express (POST/DELETE /events/:id/registrations*, GET /me/registrations)
+    registration.controller.ts  couche HTTP : parse body/query, appelle le service, sérialise
+    registration.schema.ts      validation Zod optionnelle du corps d'inscription
+    registration.query.ts       validation Zod des paramètres de GET /me/registrations
+    registration.presenter.ts   modèle -> ressources Registration et MyRegistrationItem
+    registration.service.ts     règles métier d'inscription, réactivation et désinscription idempotente
+    registration.repository.ts  accès Prisma + verrouillage atomique SELECT ... FOR UPDATE
+    registration.model.ts       types du domaine
 ```
 
 Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il peut être testé avec un faux dépôt. Le service `auth` appelle pour l'instant Prisma directement et reçoit `JWT_SECRET` par son constructeur ; extraire un dépôt `auth.repository.ts` suivra la même logique si besoin.
@@ -88,6 +97,9 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 | E4 | `POST /api/events` | Crée un événement en `DRAFT` (US05). Rôle `ORGANIZER`. Voir ci-dessous |
 | E3 | `GET /api/me/events` | Événements de l'organisateur connecté, passés inclus (US05). Rôle `ORGANIZER`. Voir ci-dessous |
 | E5 | `PATCH /api/events/{id}` | Modifie un événement (US07). Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
+| — | `POST /api/events/{id}/registrations` | Inscrit l'utilisateur connecté de façon atomique (`SELECT ... FOR UPDATE`). Refuse l'organisateur propriétaire (`403 FORBIDDEN`), un événement non publié ou commencé (`422 REGISTRATION_CLOSED`), un doublon (`409 ALREADY_REGISTERED`) ou un événement complet (`409 EVENT_FULL`) |
+| — | `DELETE /api/events/{id}/registrations/me` | Désinscription atomique et idempotente (`204`) |
+| — | `GET /api/me/registrations` | Liste paginée des inscriptions à venir et passées de l'utilisateur connecté (`page`, `pageSize`, `status`, `timeframe`) |
 
 Toutes les réponses de succès sont enveloppées dans `{ "data": ... }` (avec `meta` pour les listes), conformément au contrat.
 
@@ -237,7 +249,7 @@ Les contrôles s'enchaînent dans cet ordre, la première erreur l'emporte :
 | `409` | `CAPACITY_BELOW_CONFIRMED` | `capacity` inférieure au nombre d'inscriptions confirmées (R6) |
 | `200` | — | Corps : `{ "data": Event }` avec les valeurs à jour |
 
-Les contrôles de propriété, de statut, de dates et de R6 sont faits sur l'événement relu sous verrou de ligne (`SELECT … FOR UPDATE`), dans la même transaction que l'écriture : son statut et son `confirmedCount` ne peuvent pas changer entre la vérification et la mise à jour. Au Sprint 2, la création ou la confirmation d'une inscription devra prendre le même verrou avant de compter les places, sinon R6 peut être contourné.
+Les contrôles de propriété, de statut, de dates et de R6 sont faits sur l'événement relu sous verrou de ligne (`SELECT … FOR UPDATE`), dans la même transaction que l'écriture : son statut et son `confirmedCount` ne peuvent pas changer entre la vérification et la mise à jour. Les inscriptions et désinscriptions prennent le même verrou (`withLockedEvent` dans `registration.repository.ts`) : une inscription et une baisse de capacité simultanées sont donc sérialisées, et R6 ne peut pas être contourné.
 
 ## Erreurs (RFC 9457)
 
@@ -273,6 +285,9 @@ Erreurs applicatives disponibles dans `src/errors/app-error.ts` :
 | `ForbiddenError` | 403 | `FORBIDDEN` |
 | `EventNotEditableError` | 409 | `EVENT_NOT_EDITABLE` |
 | `CapacityBelowConfirmedError` | 409 | `CAPACITY_BELOW_CONFIRMED` |
+| `AlreadyRegisteredError` | 409 | `ALREADY_REGISTERED` |
+| `EventFullError` | 409 | `EVENT_FULL` |
+| `RegistrationClosedError` | 422 | `REGISTRATION_CLOSED` |
 
 Pour en ajouter une, déclarer son code dans `ErrorCode` puis créer une classe qui étend `AppError` : le gestionnaire d'erreurs la sérialise sans modification.
 
@@ -288,8 +303,4 @@ Contraintes `CHECK` ajoutées à la main dans la migration (non exprimables dans
 
 6 utilisateurs (2 organisateurs, 4 participants), 13 événements (publiés, brouillons, annulé, passé, un complet avec liste d'attente) et 11 inscriptions. Les dates sont relatives au moment du seed.
 
-Le login existe, mais les comptes seedés ont encore un `password_hash` factice : ils ne peuvent pas se connecter tant que le seed n'a pas été mis à jour avec de vrais hashes bcrypt (mot de passe de développement d'au moins 12 caractères). Pour tester le login, utiliser un compte créé via `POST /api/auth/register`. Pour tester les routes `ORGANIZER`, promouvoir ce compte en base puis se reconnecter (le rôle est signé dans le jeton) :
-
-```bash
-docker compose exec db psql -U eventhub -d eventhub -c "UPDATE users SET role = 'ORGANIZER' WHERE email = 'linus@example.com';"
-```
+Tous les comptes seedés (`grace@example.com`, `alan@example.com` en `ORGANIZER` ; `ada@example.com`, `katherine@example.com`, `margaret@example.com`, `hedy@example.com` en `PARTICIPANT`) partagent en développement le mot de passe **`correct horse battery`** (haché avec bcrypt, coût 12).

@@ -128,7 +128,7 @@ export class PrismaEventRepository implements EventRepository {
       return null;
     }
     return this.prisma.$transaction(async (tx) => {
-      // Sprint 2: creating or confirming a registration must take this same lock before counting seats.
+      // Same lock as `withLockedEvent` (registrations): a registration and a capacity change are serialized (R6).
       const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${id}::uuid FOR UPDATE`;
       if (locked.length === 0) {
         return null;

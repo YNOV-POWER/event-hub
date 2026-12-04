@@ -76,7 +76,7 @@ export class EventService {
   async createDraft(organizerId: string, input: NewEventInput): Promise<EventDetails> {
     if (input.startsAt <= this.now()) {
       throw new ValidationError([
-        { field: "startsAt", code: "NOT_IN_FUTURE", message: "startsAt must be in the future." },
+        { field: "startsAt", code: "PAST_DATE", message: "startsAt must be in the future." },
       ]);
     }
     return this.events.create({ ...input, organizerId, status: EventStatus.DRAFT });
@@ -120,7 +120,7 @@ export class EventService {
       changes.startsAt.getTime() !== current.startsAt.getTime() &&
       changes.startsAt <= this.now()
     ) {
-      errors.push({ field: "startsAt", code: "NOT_IN_FUTURE", message: "startsAt must be in the future." });
+      errors.push({ field: "startsAt", code: "PAST_DATE", message: "startsAt must be in the future." });
     }
     const startsAt = changes.startsAt ?? current.startsAt;
     const endsAt = changes.endsAt ?? current.endsAt;

@@ -1,5 +1,7 @@
 import { EventStatus, RegistrationStatus } from "../../../generated/prisma/enums.js";
-import type { Prisma, PrismaClient } from "../../../generated/prisma/client.js";
+import { Prisma } from "../../../generated/prisma/client.js";
+import type { PrismaClient } from "../../../generated/prisma/client.js";
+import { UnauthenticatedError } from "../../errors/app-error.js";
 import type {
   EventChanges,
   EventDetails,
@@ -119,8 +121,17 @@ export class PrismaEventRepository implements EventRepository {
   }
 
   async create(data: NewEventData): Promise<EventDetails> {
-    const record = await this.prisma.event.create({ data, include: eventDetailsInclude });
-    return toEventDetails(record);
+    try {
+      const record = await this.prisma.event.create({ data, include: eventDetailsInclude });
+      return toEventDetails(record);
+    } catch (error) {
+      // `organizer_id` is the only foreign key of `events`: P2003 means the organizer of a still valid token no
+      // longer exists (account deleted, database reset). Same answer as `GET /me`: 401, not a 500.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+        throw new UnauthenticatedError();
+      }
+      throw error;
+    }
   }
 
   async update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null> {

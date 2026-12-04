@@ -126,7 +126,7 @@ paths:
                     requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
                     errors:
                       - field: startsAt
-                        code: NOT_IN_FUTURE
+                        code: PAST_DATE
                         message: startsAt must be in the future.
                 invalidFields:
                   summary: Plusieurs champs invalides
@@ -926,7 +926,7 @@ components:
         startsAt:
           type: string
           format: date-time
-          description: ISO 8601 UTC avec suffixe `Z`, dans le futur (`NOT_IN_FUTURE` sinon).
+          description: ISO 8601 UTC avec suffixe `Z`, dans le futur (`PAST_DATE` sinon).
         endsAt:
           type: string
           format: date-time
@@ -969,7 +969,7 @@ components:
           type: string
           format: date-time
           description: |
-            ISO 8601 UTC avec suffixe `Z`. Une nouvelle valeur doit être dans le futur (`NOT_IN_FUTURE`) ;
+            ISO 8601 UTC avec suffixe `Z`. Une nouvelle valeur doit être dans le futur (`PAST_DATE`) ;
             la valeur stockée peut être renvoyée telle quelle.
         endsAt:
           type: string
@@ -1112,7 +1112,7 @@ components:
           description: |
             Code stable : `UNKNOWN_PARAMETER` (query), `UNKNOWN_FIELD` (corps), `INVALID_TYPE`,
             `INVALID_FORMAT`, `INVALID_VALUE`, `MIN_VALUE`, `MAX_VALUE`, `MIN_LENGTH`, `MAX_LENGTH`,
-            `INVALID_RANGE`, `NOT_IN_FUTURE`.
+            `INVALID_RANGE`, `PAST_DATE`.
         message:
           type: string
     ErrorCode:

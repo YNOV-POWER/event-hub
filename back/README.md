@@ -103,7 +103,7 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 
 Toutes les réponses de succès sont enveloppées dans `{ "data": ... }` (avec `meta` pour les listes), conformément au contrat.
 
-Les erreurs de validation (`422 VALIDATION_FAILED`) portent dans `errors` un code de champ stable : `MIN_LENGTH`, `MAX_LENGTH`, `MIN_VALUE`, `MAX_VALUE`, `INVALID_FORMAT`, `INVALID_TYPE`, `INVALID_VALUE`, `INVALID_RANGE`, `NOT_IN_FUTURE` ou `UNKNOWN_FIELD`.
+Les erreurs de validation (`422 VALIDATION_FAILED`) portent dans `errors` un code de champ stable : `MIN_LENGTH`, `MAX_LENGTH`, `MIN_VALUE`, `MAX_VALUE`, `INVALID_FORMAT`, `INVALID_TYPE`, `INVALID_VALUE`, `INVALID_RANGE`, `PAST_DATE` ou `UNKNOWN_FIELD`.
 
 ### `POST /api/auth/register`
 
@@ -199,7 +199,7 @@ Rôle `ORGANIZER`. Corps JSON :
 | `description` | 0 à 5000 caractères, facultatif (défaut `""`) | `MAX_LENGTH` |
 | `category` | `CONFERENCE`, `WORKSHOP`, `CONCERT` ou `OTHER` | `INVALID_VALUE` |
 | `location` | 1 à 200 caractères, espaces retirés | `MIN_LENGTH`, `MAX_LENGTH` |
-| `startsAt` | ISO 8601 UTC avec `Z`, dans le futur | `INVALID_FORMAT`, `NOT_IN_FUTURE` |
+| `startsAt` | ISO 8601 UTC avec `Z`, dans le futur | `INVALID_FORMAT`, `PAST_DATE` |
 | `endsAt` | ISO 8601 UTC avec `Z`, strictement après `startsAt` | `INVALID_FORMAT`, `INVALID_RANGE` |
 | `capacity` | entier, `>= 1` (R1), `<= 2147483647` (type `integer` de PostgreSQL) | `INVALID_TYPE`, `MIN_VALUE`, `MAX_VALUE` |
 
@@ -208,7 +208,7 @@ L'événement est toujours créé en `DRAFT` et l'organisateur est celui du jeto
 | Statut | Code | Cas |
 |---|---|---|
 | `201` | — | Corps : `{ "data": Event }`. Header `Location: /api/events/{id}` |
-| `401` | `UNAUTHENTICATED` | Jeton absent ou invalide (vérifié avant le corps) |
+| `401` | `UNAUTHENTICATED` | Jeton absent ou invalide (vérifié avant le corps), ou compte organisateur supprimé depuis l'émission du jeton |
 | `403` | `FORBIDDEN` | Jeton valide mais rôle autre que `ORGANIZER` (vérifié avant le corps) |
 | `422` | `VALIDATION_FAILED` | Corps invalide, `errors` liste chaque champ fautif |
 
@@ -232,7 +232,7 @@ Règles qui dépendent de l'événement stocké :
 
 | Règle | Code de champ |
 |---|---|
-| Un nouveau `startsAt` doit être dans le futur. Renvoyer la valeur stockée est accepté : un événement passé reste modifiable | `startsAt` : `NOT_IN_FUTURE` |
+| Un nouveau `startsAt` doit être dans le futur. Renvoyer la valeur stockée est accepté : un événement passé reste modifiable | `startsAt` : `PAST_DATE` |
 | Après modification, `endsAt` reste strictement après `startsAt`. L'erreur porte sur `endsAt` s'il est envoyé, sinon sur `startsAt` | `INVALID_RANGE` |
 
 Les contrôles s'enchaînent dans cet ordre, la première erreur l'emporte :

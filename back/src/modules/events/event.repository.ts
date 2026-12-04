@@ -12,6 +12,7 @@ import type {
   OrganizerEventsCriteria,
   PublishedEventsCriteria,
 } from "./event.model.js";
+import { isUuid } from "../../lib/uuid.js";
 
 export interface EventRepository {
   findPublished(criteria: PublishedEventsCriteria): Promise<EventPage>;
@@ -25,8 +26,6 @@ export interface EventRepository {
    */
   update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null>;
 }
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const eventDetailsInclude = {
   organizer: { select: { id: true, displayName: true } },
@@ -135,7 +134,7 @@ export class PrismaEventRepository implements EventRepository {
   }
 
   async update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null> {
-    if (!UUID_PATTERN.test(id)) {
+    if (!isUuid(id)) {
       return null;
     }
     return this.prisma.$transaction(async (tx) => {
@@ -158,7 +157,7 @@ export class PrismaEventRepository implements EventRepository {
 
   async findById(id: string): Promise<EventDetails | null> {
     // Ids are stored as uuid: anything else cannot exist, and would make PostgreSQL reject the query.
-    if (!UUID_PATTERN.test(id)) {
+    if (!isUuid(id)) {
       return null;
     }
     const record = await this.prisma.event.findUnique({ where: { id }, include: eventDetailsInclude });

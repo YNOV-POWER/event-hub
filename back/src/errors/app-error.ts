@@ -1,6 +1,7 @@
 /** Stable business error codes from the API contract (§5.1). The front relies on them, never on messages. */
 export type ErrorCode =
   | "MALFORMED_REQUEST"
+  | "PAYLOAD_TOO_LARGE"
   | "INVALID_QUERY_PARAM"
   | "UNAUTHENTICATED"
   | "INVALID_CREDENTIALS"
@@ -120,5 +121,19 @@ export class RegistrationClosedError extends AppError {
   constructor(message = "Registrations are closed for this event.") {
     super(422, "REGISTRATION_CLOSED", message);
     this.name = "RegistrationClosedError";
+  }
+}
+
+export class PayloadTooLargeError extends AppError {
+  constructor() {
+    super(413, "PAYLOAD_TOO_LARGE", "The request body exceeds the allowed size.");
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+export class TooManyRequestsError extends AppError {
+  constructor() {
+    super(429, "TOO_MANY_REQUESTS", "Too many requests, please retry later.");
+    this.name = "TooManyRequestsError";
   }
 }

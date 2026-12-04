@@ -4,14 +4,24 @@ import { createPrismaClient } from "./lib/prisma.js";
 
 const env = loadEnv();
 const prisma = createPrismaClient(env.DATABASE_URL);
-const app = createApp({ prisma, jwtSecret: env.JWT_SECRET });
+const exposeDocs = env.NODE_ENV !== "production";
+const app = createApp({
+  prisma,
+  jwtSecret: env.JWT_SECRET,
+  security: {
+    corsOrigins: env.CORS_ORIGIN,
+    authRateLimit: { limit: env.AUTH_RATE_LIMIT_MAX, windowMs: env.AUTH_RATE_LIMIT_WINDOW_MS },
+    trustProxy: env.TRUST_PROXY,
+    exposeDocs,
+  },
+});
 
 const server = app.listen(env.PORT, (error) => {
   if (error) {
     console.error("Failed to start the HTTP server.", error);
     process.exit(1);
   }
-  console.info(`EventHub API listening on port ${env.PORT} (docs: /docs)`);
+  console.info(`EventHub API listening on port ${env.PORT}${exposeDocs ? " (docs: /docs)" : ""}`);
 });
 
 function shutdown(signal: NodeJS.Signals): void {

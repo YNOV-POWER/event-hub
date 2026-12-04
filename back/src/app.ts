@@ -6,6 +6,8 @@ import { loadOpenApiDocument } from "./docs/openapi.js";
 import { errorHandler } from "./http/middlewares/error-handler.js";
 import { notFoundHandler } from "./http/middlewares/not-found.js";
 import { requestId } from "./http/middlewares/request-id.js";
+import { apiSecurityHeaders, corsPolicy, docsSecurityHeaders, rateLimiter } from "./http/middlewares/security.js";
+import type { RateLimitOptions } from "./http/middlewares/security.js";
 import { EventController } from "./modules/events/event.controller.js";
 import { PrismaEventRepository } from "./modules/events/event.repository.js";
 import { createEventRouter, createMyEventsRouter } from "./modules/events/event.routes.js";
@@ -23,19 +25,49 @@ import { RegistrationService } from "./modules/registrations/registration.servic
 
 export const API_BASE_PATH = "/api";
 
+/** Maximum size of a JSON request body. The largest one (an event, description up to 5000 characters) fits easily. */
+export const JSON_BODY_LIMIT = "64kb";
+
+export interface SecurityOptions {
+  /** Origins allowed by CORS. Empty: no CORS header, same-origin calls only. */
+  corsOrigins: readonly string[];
+  /** Per-IP limit on `POST /auth/login` (failed attempts only) and `POST /auth/register`. */
+  authRateLimit: RateLimitOptions;
+  /** Reverse proxies in front of the API, used to read the client IP from `X-Forwarded-For` (Express `trust proxy`). */
+  trustProxy: number;
+  /** Serves Swagger UI on `/docs`. Disabled in production. */
+  exposeDocs: boolean;
+}
+
+const DEFAULT_SECURITY: SecurityOptions = {
+  corsOrigins: [],
+  authRateLimit: { limit: 10, windowMs: 15 * 60 * 1000 },
+  trustProxy: 0,
+  exposeDocs: true,
+};
+
 export interface AppDependencies {
   prisma: PrismaClient;
   jwtSecret: string;
+  security?: Partial<SecurityOptions>;
 }
 
-export function createApp({ prisma, jwtSecret }: AppDependencies): Express {
+export function createApp({ prisma, jwtSecret, security }: AppDependencies): Express {
+  const { corsOrigins, authRateLimit, trustProxy, exposeDocs } = { ...DEFAULT_SECURITY, ...security };
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", trustProxy);
 
   app.use(requestId);
-  app.use(express.json());
+  app.use(apiSecurityHeaders);
+  if (corsOrigins.length > 0) {
+    app.use(corsPolicy(corsOrigins));
+  }
+  app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
-  app.use("/docs", swaggerUi.serve, swaggerUi.setup(loadOpenApiDocument()));
+  if (exposeDocs) {
+    app.use("/docs", docsSecurityHeaders, swaggerUi.serve, swaggerUi.setup(loadOpenApiDocument()));
+  }
 
   const authService = new AuthService(prisma, jwtSecret);
   const authenticate = requireAuth(authService);
@@ -46,7 +78,10 @@ export function createApp({ prisma, jwtSecret }: AppDependencies): Express {
   app.use(`${API_BASE_PATH}/me/events`, createMyEventsRouter(eventController, organizerOnly));
 
   const authController = new AuthController(authService);
-  app.use(`${API_BASE_PATH}/auth`, createAuthRouter(authController));
+  app.use(`${API_BASE_PATH}/auth`, createAuthRouter(authController, {
+      login: rateLimiter(authRateLimit, { skipSuccessfulRequests: true }),
+      register: rateLimiter(authRateLimit),
+    }));
   app.use(`${API_BASE_PATH}/me`, createMeRouter(authController, authenticate));
 
   const registrationController = new RegistrationController(

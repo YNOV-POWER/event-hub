@@ -9,6 +9,7 @@ import type {
   MyRegistrationsPage,
   RegistrationRecord,
 } from "./registration.model.js";
+import { isUuid } from "../../lib/uuid.js";
 
 export interface EventRegistrationTx {
   findByUser(userId: string): Promise<RegistrationRecord | null>;
@@ -30,7 +31,6 @@ export interface RegistrationRepository {
   findByUser(criteria: MyRegistrationsCriteria): Promise<MyRegistrationsPage>;
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EVENT_STATUSES: readonly string[] = Object.values(EventStatus);
 
 /** Generous wait/timeout so bursts of concurrent requests queue cleanly on the connection pool. */
@@ -125,7 +125,7 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
     eventId: string,
     work: (event: LockedEventSnapshot | null, tx: EventRegistrationTx) => Promise<T>,
   ): Promise<T> {
-    if (!UUID_PATTERN.test(eventId)) {
+    if (!isUuid(eventId)) {
       const noopTx: EventRegistrationTx = {
         findByUser: () => Promise.resolve(null),
         countConfirmed: () => Promise.resolve(0),

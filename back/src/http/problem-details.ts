@@ -4,6 +4,7 @@ export const PROBLEM_CONTENT_TYPE = "application/problem+json";
 
 const TITLES: Record<ErrorCode, string> = {
   MALFORMED_REQUEST: "Malformed request",
+  PAYLOAD_TOO_LARGE: "Payload too large",
   INVALID_QUERY_PARAM: "Invalid query parameter",
   UNAUTHENTICATED: "Authentication required",
   INVALID_CREDENTIALS: "Invalid credentials",

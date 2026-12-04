@@ -21,6 +21,10 @@ info:
     `application/problem+json`, avec les membres d'extension `code` (code métier stable, sur lequel
     le front se base), `requestId` (aussi renvoyé dans le header `X-Request-Id`) et `errors`
     (détail par champ, uniquement pour les erreurs de validation).
+
+    **Sécurité** : un corps JSON de plus de 64 Ko est refusé (`413 PAYLOAD_TOO_LARGE`).
+    `POST /auth/login` et `POST /auth/register` sont limités par adresse IP (`429 TOO_MANY_REQUESTS`,
+    header `Retry-After`). Un identifiant `{id}` qui n'est pas un UUID répond `404 NOT_FOUND`.
 servers:
   - url: /api
 tags:
@@ -100,6 +104,8 @@ paths:
                 $ref: "#/components/schemas/EventResponse"
         "400":
           $ref: "#/components/responses/MalformedRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -247,6 +253,8 @@ paths:
                 $ref: "#/components/schemas/EventResponse"
         "400":
           $ref: "#/components/responses/MalformedRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -402,6 +410,8 @@ paths:
                 $ref: "#/components/schemas/UserResponse"
         "400":
           $ref: "#/components/responses/MalformedRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "409":
           $ref: "#/components/responses/EmailAlreadyUsed"
         "422":
@@ -442,6 +452,8 @@ paths:
                       - field: role
                         code: UNKNOWN_FIELD
                         message: role is not allowed.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
   /auth/login:
@@ -473,6 +485,8 @@ paths:
                 $ref: "#/components/schemas/LoginResponse"
         "400":
           $ref: "#/components/responses/MalformedRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "401":
           $ref: "#/components/responses/InvalidCredentials"
         "422":
@@ -496,6 +510,8 @@ paths:
                   - field: password
                     code: INVALID_TYPE
                     message: "Invalid input: expected string, received undefined"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
   /me:
@@ -605,6 +621,8 @@ paths:
                 $ref: "#/components/schemas/RegistrationResponse"
         "400":
           $ref: "#/components/responses/MalformedRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -694,6 +712,15 @@ components:
       schema:
         type: string
         example: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+    Retry-After:
+      description: Nombre de secondes à attendre avant de réessayer.
+      schema:
+        type: integer
+        example: 900
+    RateLimit-Policy:
+      description: Politique de limitation (draft IETF `ratelimit-headers`), ex. `"auth";q=10;w=900`.
+      schema:
+        type: string
     WWW-Authenticate:
       description: Schéma d'authentification attendu (RFC 6750).
       schema:
@@ -1120,6 +1147,7 @@ components:
       description: Code métier stable (contrat §5.1). Le front se base sur lui, jamais sur `detail`.
       enum:
         - MALFORMED_REQUEST
+        - PAYLOAD_TOO_LARGE
         - INVALID_QUERY_PARAM
         - UNAUTHENTICATED
         - INVALID_CREDENTIALS
@@ -1329,6 +1357,46 @@ components:
             detail: The request could not be parsed.
             instance: /api/auth/register
             code: MALFORMED_REQUEST
+            requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+    PayloadTooLarge:
+      description: Corps de requête supérieur à 64 Ko.
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: /problems/payload-too-large
+            title: Payload too large
+            status: 413
+            detail: The request body exceeds the allowed size.
+            instance: /api/events
+            code: PAYLOAD_TOO_LARGE
+            requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+    TooManyRequests:
+      description: |
+        Trop de tentatives depuis cette adresse IP (par défaut 10 par fenêtre de 15 minutes ;
+        seuls les échecs comptent sur `POST /auth/login`).
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+        Retry-After:
+          $ref: "#/components/headers/Retry-After"
+        RateLimit-Policy:
+          $ref: "#/components/headers/RateLimit-Policy"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: /problems/too-many-requests
+            title: Too many requests
+            status: 429
+            detail: Too many requests, please retry later.
+            instance: /api/auth/login
+            code: TOO_MANY_REQUESTS
             requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
     EmailAlreadyUsed:
       description: Un compte existe déjà avec cet email (comparaison après normalisation).

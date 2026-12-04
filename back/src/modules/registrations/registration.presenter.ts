@@ -1,5 +1,9 @@
 import type { EventCategory, EventStatus, RegistrationStatus } from "../../../generated/prisma/enums.js";
-import type { MyRegistrationDetails, RegistrationRecord } from "./registration.model.js";
+import type {
+  EventRegistrantDetails,
+  MyRegistrationDetails,
+  RegistrationRecord,
+} from "./registration.model.js";
 
 /** Serialized `Registration` resource. Dates are ISO 8601 UTC strings. */
 export interface RegistrationResponse {
@@ -28,6 +32,16 @@ export interface MyRegistrationItemResponse {
     endsAt: string;
     status: EventStatus;
   };
+}
+
+export interface EventRegistrantResponse {
+  id: string;
+  userId: string;
+  displayName: string;
+  email: string;
+  status: RegistrationStatus;
+  position: number | null;
+  createdAt: string;
 }
 
 export function toRegistrationResponse(registration: RegistrationRecord): RegistrationResponse {
@@ -59,5 +73,17 @@ export function toMyRegistrationItemResponse(item: MyRegistrationDetails): MyReg
       endsAt: item.event.endsAt.toISOString(),
       status: item.event.status,
     },
+  };
+}
+
+export function toEventRegistrantResponse(item: EventRegistrantDetails): EventRegistrantResponse {
+  return {
+    id: item.id,
+    userId: item.userId,
+    displayName: item.displayName,
+    email: item.email,
+    status: item.status,
+    position: item.position,
+    createdAt: item.createdAt.toISOString(),
   };
 }

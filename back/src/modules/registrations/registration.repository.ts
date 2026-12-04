@@ -3,6 +3,10 @@ import type { PrismaClient } from "../../../generated/prisma/client.js";
 import { EventStatus, RegistrationStatus } from "../../../generated/prisma/enums.js";
 import { AlreadyRegisteredError, UnauthenticatedError } from "../../errors/app-error.js";
 import type {
+  EventOwnershipSummary,
+  EventRegistrantDetails,
+  EventRegistrationsCriteria,
+  EventRegistrationsPage,
   LockedEventSnapshot,
   MyRegistrationDetails,
   MyRegistrationsCriteria,
@@ -28,6 +32,12 @@ export interface RegistrationRepository {
     work: (event: LockedEventSnapshot | null, tx: EventRegistrationTx) => Promise<T>,
   ): Promise<T>;
   findByUser(criteria: MyRegistrationsCriteria): Promise<MyRegistrationsPage>;
+  findEventOwnership(eventId: string): Promise<EventOwnershipSummary | null>;
+  findByEvent(criteria: EventRegistrationsCriteria): Promise<EventRegistrationsPage>;
+  findAllByEvent(
+    eventId: string,
+    statuses: readonly RegistrationStatus[],
+  ): Promise<EventRegistrantDetails[]>;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -69,6 +79,25 @@ const myRegistrationInclude = {
 
 type MyRegistrationRecord = Prisma.RegistrationGetPayload<{ include: typeof myRegistrationInclude }>;
 
+const eventRegistrantInclude = {
+  user: {
+    select: {
+      id: true,
+      displayName: true,
+      email: true,
+    },
+  },
+} satisfies Prisma.RegistrationInclude;
+
+type EventRegistrantRecord = Prisma.RegistrationGetPayload<{ include: typeof eventRegistrantInclude }>;
+
+const EVENT_REGISTRANT_ORDER: Prisma.RegistrationOrderByWithRelationInput[] = [
+  { status: "asc" },
+  { position: { sort: "asc", nulls: "last" } },
+  { createdAt: "asc" },
+  { id: "asc" },
+];
+
 function toMyRegistrationDetails(record: MyRegistrationRecord): MyRegistrationDetails {
   return {
     id: record.id,
@@ -87,6 +116,18 @@ function toMyRegistrationDetails(record: MyRegistrationRecord): MyRegistrationDe
       endsAt: record.event.endsAt,
       status: record.event.status,
     },
+  };
+}
+
+function toEventRegistrantDetails(record: EventRegistrantRecord): EventRegistrantDetails {
+  return {
+    id: record.id,
+    userId: record.user.id,
+    displayName: record.user.displayName,
+    email: record.user.email,
+    status: record.status,
+    position: record.position,
+    createdAt: record.createdAt,
   };
 }
 
@@ -237,5 +278,57 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
       items: records.map(toMyRegistrationDetails),
       total,
     };
+  }
+
+  async findEventOwnership(eventId: string): Promise<EventOwnershipSummary | null> {
+    if (!UUID_PATTERN.test(eventId)) {
+      return null;
+    }
+    return this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        organizerId: true,
+      },
+    });
+  }
+
+  async findByEvent(criteria: EventRegistrationsCriteria): Promise<EventRegistrationsPage> {
+    const where: Prisma.RegistrationWhereInput = {
+      eventId: criteria.eventId,
+      status: { in: [...criteria.statuses] },
+    };
+    const [total, records] = await this.prisma.$transaction([
+      this.prisma.registration.count({ where }),
+      this.prisma.registration.findMany({
+        where,
+        include: eventRegistrantInclude,
+        orderBy: EVENT_REGISTRANT_ORDER,
+        skip: criteria.offset,
+        take: criteria.limit,
+      }),
+    ]);
+
+    return {
+      items: records.map(toEventRegistrantDetails),
+      total,
+    };
+  }
+
+  async findAllByEvent(
+    eventId: string,
+    statuses: readonly RegistrationStatus[],
+  ): Promise<EventRegistrantDetails[]> {
+    const records = await this.prisma.registration.findMany({
+      where: {
+        eventId,
+        status: { in: [...statuses] },
+      },
+      include: eventRegistrantInclude,
+      orderBy: EVENT_REGISTRANT_ORDER,
+    });
+    return records.map(toEventRegistrantDetails);
   }
 }

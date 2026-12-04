@@ -73,12 +73,13 @@ src/
     auth.schema.ts        schémas Zod de register et login
     auth.service.ts       hachage bcrypt, création de l'utilisateur, vérification des identifiants, signature et vérification du JWT
   modules/registrations/
-    registration.routes.ts      routes Express (POST/DELETE /events/:id/registrations*, GET /me/registrations)
-    registration.controller.ts  couche HTTP : parse body/query, appelle le service, sérialise
+    registration.routes.ts      routes Express (inscription, désinscription, mes inscriptions, inscrits d'un événement, export CSV)
+    registration.controller.ts  couche HTTP : parse body/query, appelle le service, sérialise (JSON ou CSV)
     registration.schema.ts      validation Zod optionnelle du corps d'inscription
-    registration.query.ts       validation Zod des paramètres de GET /me/registrations
-    registration.presenter.ts   modèle -> ressources Registration et MyRegistrationItem
-    registration.service.ts     règles métier d'inscription, réactivation et désinscription idempotente
+    registration.query.ts       validation Zod des paramètres de query des listes et de l'export
+    registration.presenter.ts   modèle -> ressources Registration, MyRegistrationItem et EventRegistrant
+    registration.csv.ts         génération CSV (BOM UTF-8, CRLF) et neutralisation des formules de tableur
+    registration.service.ts     règles métier d'inscription, désinscription idempotente, contrôle propriétaire
     registration.repository.ts  accès Prisma + verrouillage atomique SELECT ... FOR UPDATE
     registration.model.ts       types du domaine
 ```
@@ -100,6 +101,8 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 | — | `POST /api/events/{id}/registrations` | Inscrit l'utilisateur connecté de façon atomique (`SELECT ... FOR UPDATE`). Refuse l'organisateur propriétaire (`403 FORBIDDEN`), un événement non publié ou commencé (`422 REGISTRATION_CLOSED`), un doublon (`409 ALREADY_REGISTERED`) ou un événement complet (`409 EVENT_FULL`) |
 | — | `DELETE /api/events/{id}/registrations/me` | Désinscription atomique et idempotente (`204`) |
 | — | `GET /api/me/registrations` | Liste paginée des inscriptions à venir et passées de l'utilisateur connecté (`page`, `pageSize`, `status`, `timeframe`) |
+| — | `GET /api/events/{id}/registrations` | Inscrits d'un événement (`displayName`, `email`, `status`, `position`, `createdAt`), paginés. Rôle `ORGANIZER`, propriétaire : `403` pour un autre organisateur (ou `404` si `DRAFT`), `403` pour un participant. Par défaut `CONFIRMED` et `WAITLISTED` |
+| — | `GET /api/events/{id}/registrations/export` | Mêmes règles, export CSV complet (`text/csv`, BOM UTF-8). Cellules commençant par `=`, `+`, `-`, `@`, tabulation ou retour chariot préfixées par `'` (anti-injection de formules) |
 
 Toutes les réponses de succès sont enveloppées dans `{ "data": ... }` (avec `meta` pour les listes), conformément au contrat.
 

@@ -10,13 +10,26 @@ import {
   RegistrationClosedError,
   ValidationError,
 } from "../src/errors/app-error.js";
+import {
+  escapeCsvCell,
+  formatEventRegistrantsCsv,
+  toCsvFilenameSlug,
+} from "../src/modules/registrations/registration.csv.js";
 import type {
+  EventOwnershipSummary,
+  EventRegistrantDetails,
+  EventRegistrationsCriteria,
+  EventRegistrationsPage,
   LockedEventSnapshot,
   MyRegistrationsCriteria,
   MyRegistrationsPage,
   RegistrationRecord,
 } from "../src/modules/registrations/registration.model.js";
-import { parseListMyRegistrationsQuery } from "../src/modules/registrations/registration.query.js";
+import {
+  parseExportEventRegistrationsQuery,
+  parseListEventRegistrationsQuery,
+  parseListMyRegistrationsQuery,
+} from "../src/modules/registrations/registration.query.js";
 import type {
   EventRegistrationTx,
   RegistrationRepository,
@@ -33,6 +46,7 @@ const FIXED_NOW = new Date("2026-12-04T10:00:00.000Z");
 class InMemoryRegistrationRepository implements RegistrationRepository {
   readonly events = new Map<string, LockedEventSnapshot & { title: string; location: string }>();
   readonly rows: RegistrationRecord[] = [];
+  readonly users = new Map<string, { displayName: string; email: string }>();
   private seq = 1;
 
   async withLockedEvent<T>(
@@ -112,6 +126,57 @@ class InMemoryRegistrationRepository implements RegistrationRepository {
       total: items.length,
     });
   }
+
+  findEventOwnership(eventId: string): Promise<EventOwnershipSummary | null> {
+    const event = this.events.get(eventId);
+    if (event === undefined) {
+      return Promise.resolve(null);
+    }
+    return Promise.resolve({
+      id: event.id,
+      title: event.title,
+      status: event.status,
+      organizerId: event.organizerId,
+    });
+  }
+
+  findByEvent(criteria: EventRegistrationsCriteria): Promise<EventRegistrationsPage> {
+    const items = this.registrantsOf(criteria.eventId, criteria.statuses);
+    return Promise.resolve({
+      items: items.slice(criteria.offset, criteria.offset + criteria.limit),
+      total: items.length,
+    });
+  }
+
+  findAllByEvent(
+    eventId: string,
+    statuses: readonly RegistrationStatus[],
+  ): Promise<EventRegistrantDetails[]> {
+    return Promise.resolve(this.registrantsOf(eventId, statuses));
+  }
+
+  private registrantsOf(
+    eventId: string,
+    statuses: readonly RegistrationStatus[],
+  ): EventRegistrantDetails[] {
+    return this.rows
+      .filter((r) => r.eventId === eventId && statuses.includes(r.status))
+      .map((r) => {
+        const user = this.users.get(r.userId) ?? {
+          displayName: `User ${r.userId}`,
+          email: `${r.userId}@example.com`,
+        };
+        return {
+          id: r.id,
+          userId: r.userId,
+          displayName: user.displayName,
+          email: user.email,
+          status: r.status,
+          position: r.position,
+          createdAt: r.createdAt,
+        };
+      });
+  }
 }
 
 function createPublishedEvent(overrides: Partial<LockedEventSnapshot> = {}) {
@@ -185,6 +250,90 @@ describe("RegistrationService (unit)", () => {
   });
 });
 
+const OTHER_ORGANIZER_ID = "00000000-0000-4000-8100-000000000002";
+const ACTIVE_STATUSES = [RegistrationStatus.CONFIRMED, RegistrationStatus.WAITLISTED] as const;
+
+describe("Organizer registrants view & CSV export (unit)", () => {
+  async function createRepoWithRegistrants() {
+    const repo = new InMemoryRegistrationRepository();
+    repo.events.set(EVENT_ID, createPublishedEvent({ capacity: 2 }));
+    repo.users.set(USER_A, { displayName: "Ada", email: "ada@example.com" });
+    repo.users.set(USER_B, { displayName: "=cmd()", email: "hedy@example.com" });
+    const service = new RegistrationService(repo, () => FIXED_NOW);
+    await service.registerToEvent(EVENT_ID, USER_A);
+    await service.registerToEvent(EVENT_ID, USER_B);
+    return { repo, service };
+  }
+
+  it("lists registrants with pagination for the owning organizer only", async () => {
+    const { service } = await createRepoWithRegistrants();
+
+    const page = await service.listEventRegistrations(EVENT_ID, ORGANIZER_ID, {
+      page: 2,
+      pageSize: 1,
+      statuses: ACTIVE_STATUSES,
+    });
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({ userId: USER_B, email: "hedy@example.com" });
+    expect(page).toMatchObject({ page: 2, pageSize: 1, totalItems: 2, totalPages: 2 });
+  });
+
+  it("rejects non-owners: 403 for another organizer, 404 for a DRAFT or unknown event", async () => {
+    const { repo, service } = await createRepoWithRegistrants();
+    const params = { page: 1, pageSize: 20, statuses: ACTIVE_STATUSES };
+
+    await expect(
+      service.listEventRegistrations(EVENT_ID, OTHER_ORGANIZER_ID, params),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      service.exportEventRegistrationsCsv(EVENT_ID, OTHER_ORGANIZER_ID, { statuses: ACTIVE_STATUSES }),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+
+    repo.events.set(EVENT_ID, createPublishedEvent({ status: EventStatus.DRAFT }));
+    await expect(
+      service.listEventRegistrations(EVENT_ID, OTHER_ORGANIZER_ID, params),
+    ).rejects.toBeInstanceOf(NotFoundError);
+
+    await expect(
+      service.listEventRegistrations("00000000-0000-4000-8200-999999999999", ORGANIZER_ID, params),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("exports a CSV with BOM, CRLF, slugged filename and neutralized formula cells", async () => {
+    const { service } = await createRepoWithRegistrants();
+
+    const { filename, csv } = await service.exportEventRegistrationsCsv(EVENT_ID, ORGANIZER_ID, {
+      statuses: ACTIVE_STATUSES,
+    });
+    expect(filename).toBe("registrations-typescript-workshop.csv");
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    const lines = csv.replace("\uFEFF", "").trimEnd().split("\r\n");
+    expect(lines[0]).toBe("displayName,email,status,position,createdAt");
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toContain("'=cmd()");
+  });
+
+  it("escapes CSV cells against formula injection and quotes separators", () => {
+    expect(escapeCsvCell("=SUM(A1)")).toBe("'=SUM(A1)");
+    expect(escapeCsvCell("+33600000000")).toBe("'+33600000000");
+    expect(escapeCsvCell("@import")).toBe("'@import");
+    expect(escapeCsvCell("  -rm")).toBe("'  -rm");
+    expect(escapeCsvCell('a,"b"')).toBe('"a,""b"""');
+    expect(escapeCsvCell("plain")).toBe("plain");
+  });
+
+  it("slugs event titles into safe CSV filenames", () => {
+    expect(toCsvFilenameSlug("Café & Thé : Atelier !")).toBe("cafe-the-atelier");
+    expect(toCsvFilenameSlug("***")).toBe("event");
+  });
+
+  it("formats an empty export as headers only", () => {
+    expect(formatEventRegistrantsCsv([])).toBe(
+      "\uFEFFdisplayName,email,status,position,createdAt\r\n",
+    );
+  });
+});
+
 describe("Registration schemas & query parsers", () => {
   it("accepts undefined, empty object or valid Front fields and rejects unknown fields with 422", () => {
     expect(parseCreateRegistrationBody(undefined)).toEqual({});
@@ -229,10 +378,40 @@ describe("Registration schemas & query parsers", () => {
     expect(() => parseListMyRegistrationsQuery({ foo: "bar" })).toThrow(InvalidQueryParamError);
   });
 
+  it("validates GET /events/{id}/registrations[/export] query params with active statuses by default", () => {
+    expect(parseListEventRegistrationsQuery({})).toEqual({
+      page: 1,
+      pageSize: 20,
+      statuses: [RegistrationStatus.CONFIRMED, RegistrationStatus.WAITLISTED],
+    });
+    expect(
+      parseListEventRegistrationsQuery({ page: "3", pageSize: "10", status: "CANCELLED,CANCELLED" }),
+    ).toEqual({
+      page: 3,
+      pageSize: 10,
+      statuses: [RegistrationStatus.CANCELLED],
+    });
+    expect(() => parseListEventRegistrationsQuery({ timeframe: "upcoming" })).toThrow(
+      InvalidQueryParamError,
+    );
+
+    expect(parseExportEventRegistrationsQuery({})).toEqual({
+      statuses: [RegistrationStatus.CONFIRMED, RegistrationStatus.WAITLISTED],
+    });
+    expect(parseExportEventRegistrationsQuery({ status: "CONFIRMED" })).toEqual({
+      statuses: [RegistrationStatus.CONFIRMED],
+    });
+    expect(() => parseExportEventRegistrationsQuery({ status: "INVALID" })).toThrow(
+      InvalidQueryParamError,
+    );
+    expect(() => parseExportEventRegistrationsQuery({ page: "1" })).toThrow(InvalidQueryParamError);
+  });
+
   it("loads openapi.yaml cleanly with all registration paths", () => {
     const doc = loadOpenApiDocument() as { paths?: Record<string, unknown> };
     expect(doc.paths).toBeDefined();
     expect(doc.paths?.["/events/{id}/registrations"]).toBeDefined();
+    expect(doc.paths?.["/events/{id}/registrations/export"]).toBeDefined();
     expect(doc.paths?.["/events/{id}/registrations/me"]).toBeDefined();
     expect(doc.paths?.["/me/registrations"]).toBeDefined();
   });

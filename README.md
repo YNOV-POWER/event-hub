@@ -19,6 +19,17 @@ Plateforme de gestion et d'inscription aux événements (projet fil rouge M2 Ful
 
 Toutes les commandes ci-dessous s'exécutent depuis la racine du dépôt (`compose.yaml`).
 
+### 0. Configurer les secrets (une fois)
+
+`compose.yaml` ne fournit aucune valeur par défaut pour `JWT_SECRET` : sans elle, toute commande `docker compose` échoue.
+
+```bash
+cp .env.example .env
+# puis renseigner JWT_SECRET dans .env, par exemple avec : openssl rand -base64 48
+```
+
+`.env` est ignoré par Git : ne jamais y committer de secret réel.
+
 ### 1. Lancer toute la stack (PostgreSQL + Back + Prism + Front + Storybook)
 
 ```bash

@@ -5,6 +5,7 @@ import type { PrismaClient } from "../../../generated/prisma/client.js";
 import { UserRole } from "../../../generated/prisma/enums.js";
 import { EmailAlreadyUsedError, InvalidCredentialsError, UnauthenticatedError } from "../../errors/app-error.js";
 import type { LoginInput, RegisterInput } from "./auth.schema.js";
+import { isUuid } from "../../lib/uuid.js";
 
 const BCRYPT_ROUNDS = 12;
 const ACCESS_TOKEN_TTL_SECONDS = 3600;
@@ -14,7 +15,6 @@ const JWT_ALGORITHM = "HS256";
 // ne révèle pas l'existence d'un compte.
 const DUMMY_HASH = bcrypt.hashSync("dummy-password", BCRYPT_ROUNDS);
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const USER_ROLES: readonly string[] = Object.values(UserRole);
 
 /** `User` resource of the contract (§1.1): everything but the password hash. */
@@ -91,7 +91,7 @@ export class AuthService {
                 algorithms: [JWT_ALGORITHM],
                 requiredClaims: ["sub", "exp"],
             });
-            if (typeof payload.sub !== "string" || !UUID_PATTERN.test(payload.sub) || !isUserRole(payload.role)) {
+            if (typeof payload.sub !== "string" || !isUuid(payload.sub) || !isUserRole(payload.role)) {
                 return null;
             }
             return { id: payload.sub, role: payload.role };

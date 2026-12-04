@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { api } from "@/api/client";
+import { getEventServer } from "@/api/server";
 import { EventDetailPage } from "./EventDetailPage";
 
 type Props = { params: Promise<{ id: string }> };
@@ -8,7 +8,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const canonical = `/events/${id}`;
   try {
-    const { data: event } = await api.getEvent(id);
+    const res = await getEventServer(id);
+    if (!res) return { alternates: { canonical } };
+    const event = res.data;
     const description = event.description.slice(0, 160);
     return {
       title: `${event.title} · EventHub`,
@@ -16,12 +18,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       alternates: { canonical },
       openGraph: {
         type: "article",
+        siteName: "EventHub",
+        locale: "fr_FR",
         title: event.title,
         description,
         url: canonical,
       },
     };
-  } catch {
+  } catch (error) {
+    console.error("generateMetadata /events/[id] :", error);
     return { alternates: { canonical } };
   }
 }

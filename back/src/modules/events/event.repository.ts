@@ -1,10 +1,29 @@
 import { EventStatus, RegistrationStatus } from "../../../generated/prisma/enums.js";
-import type { Prisma, PrismaClient } from "../../../generated/prisma/client.js";
-import type { EventDetails, EventPage, EventSortField, PublishedEventsCriteria } from "./event.model.js";
+import { Prisma } from "../../../generated/prisma/client.js";
+import type { PrismaClient } from "../../../generated/prisma/client.js";
+import { UnauthenticatedError } from "../../errors/app-error.js";
+import type {
+  EventChanges,
+  EventDetails,
+  EventPage,
+  EventSort,
+  EventSortField,
+  NewEventData,
+  OrganizerEventsCriteria,
+  PublishedEventsCriteria,
+} from "./event.model.js";
 
 export interface EventRepository {
   findPublished(criteria: PublishedEventsCriteria): Promise<EventPage>;
+  findByOrganizer(criteria: OrganizerEventsCriteria): Promise<EventPage>;
   findById(id: string): Promise<EventDetails | null>;
+  create(data: NewEventData): Promise<EventDetails>;
+  /**
+   * Reads the event under a row lock (`SELECT … FOR UPDATE`) and writes the changes `decide` returns in the same
+   * transaction, so its status and confirmedCount cannot change in between (R6). `decide` throws to abort, and then
+   * nothing is written. Returns null when the event does not exist.
+   */
+  update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null>;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -23,6 +42,11 @@ const ORDER_BY: Record<EventSortField, (direction: Prisma.SortOrder) => Prisma.E
   createdAt: (direction) => ({ createdAt: direction }),
   title: (direction) => ({ title: direction }),
 };
+
+/** Deterministic tie-breaker on id keeps offset pagination stable (contract §4.3). */
+function orderBy(sort: EventSort): Prisma.EventOrderByWithRelationInput[] {
+  return [ORDER_BY[sort.field](sort.direction), { id: "asc" }];
+}
 
 function toEventDetails(record: EventDetailsRecord): EventDetails {
   return {
@@ -69,13 +93,67 @@ export class PrismaEventRepository implements EventRepository {
       this.prisma.event.findMany({
         where,
         include: eventDetailsInclude,
-        // Deterministic tie-breaker on id keeps offset pagination stable (contract §4.3).
-        orderBy: [ORDER_BY[criteria.sort.field](criteria.sort.direction), { id: "asc" }],
+        orderBy: orderBy(criteria.sort),
         skip: criteria.offset,
         take: criteria.limit,
       }),
     ]);
     return { items: records.map(toEventDetails), total };
+  }
+
+  /** Every event of the organizer, past ones included, optionally restricted to some statuses (E3). */
+  async findByOrganizer(criteria: OrganizerEventsCriteria): Promise<EventPage> {
+    const where: Prisma.EventWhereInput = { organizerId: criteria.organizerId };
+    if (criteria.statuses !== undefined) {
+      where.status = { in: [...criteria.statuses] };
+    }
+    const [total, records] = await this.prisma.$transaction([
+      this.prisma.event.count({ where }),
+      this.prisma.event.findMany({
+        where,
+        include: eventDetailsInclude,
+        orderBy: orderBy(criteria.sort),
+        skip: criteria.offset,
+        take: criteria.limit,
+      }),
+    ]);
+    return { items: records.map(toEventDetails), total };
+  }
+
+  async create(data: NewEventData): Promise<EventDetails> {
+    try {
+      const record = await this.prisma.event.create({ data, include: eventDetailsInclude });
+      return toEventDetails(record);
+    } catch (error) {
+      // `organizer_id` is the only foreign key of `events`: P2003 means the organizer of a still valid token no
+      // longer exists (account deleted, database reset). Same answer as `GET /me`: 401, not a 500.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+        throw new UnauthenticatedError();
+      }
+      throw error;
+    }
+  }
+
+  async update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null> {
+    if (!UUID_PATTERN.test(id)) {
+      return null;
+    }
+    return this.prisma.$transaction(async (tx) => {
+      // Same lock as `withLockedEvent` (registrations): a registration and a capacity change are serialized (R6).
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM events WHERE id = ${id}::uuid FOR UPDATE`;
+      if (locked.length === 0) {
+        return null;
+      }
+      const current = toEventDetails(
+        await tx.event.findUniqueOrThrow({ where: { id }, include: eventDetailsInclude }),
+      );
+      const changes = decide(current);
+      if (Object.values(changes).every((value) => value === undefined)) {
+        return current;
+      }
+      const record = await tx.event.update({ where: { id }, data: changes, include: eventDetailsInclude });
+      return toEventDetails(record);
+    });
   }
 
   async findById(id: string): Promise<EventDetails | null> {

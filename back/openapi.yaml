@@ -5,13 +5,17 @@ info:
   description: |
     Implémentation du contrat d'API v0.1 (`api-contract-v0.md`).
 
-    Ce document ne décrit que les endpoints implémentés : `GET /events`, `GET /events/{id}`,
-    `POST /auth/register`, `POST /auth/login`, `GET /me`, ainsi que les inscriptions participant
+    Ce document ne décrit que les endpoints implémentés : **E1** `GET /events`, **E2** `GET /events/{id}`,
+    **E3** `GET /me/events`, **E4** `POST /events`, **E5** `PATCH /events/{id}`, **A1** `POST /auth/register`,
+    **A2** `POST /auth/login`, **A3** `GET /me`, ainsi que les inscriptions participant
     (`POST /events/{id}/registrations`, `DELETE /events/{id}/registrations/me` et `GET /me/registrations`).
 
     **Authentification** : `POST /auth/login` renvoie un jeton d'accès (JWT HS256, valable 1 heure).
     Les routes protégées l'attendent dans le header `Authorization: Bearer <accessToken>` ; sans jeton
-    valide, elles répondent `401 UNAUTHENTICATED`. Dans Swagger UI, coller le jeton via **Authorize**.
+    valide, elles répondent `401 UNAUTHENTICATED`. Les routes réservées aux organisateurs répondent
+    `403 FORBIDDEN` à un jeton valide d'un autre rôle. `GET /events/{id}` accepte un jeton facultatif
+    (un brouillon n'est visible que de son organisateur) et ne répond jamais `401`. Dans Swagger UI,
+    coller le jeton via **Authorize**.
 
     **Erreurs** : toute réponse non 2xx est un objet Problem Details (RFC 9457) servi en
     `application/problem+json`, avec les membres d'extension `code` (code métier stable, sur lequel
@@ -21,6 +25,7 @@ servers:
   - url: /api
 tags:
   - name: Events
+    description: Catalogue public, création et modification d'un événement, événements de l'organisateur connecté.
   - name: Registrations
     description: Inscription aux événements, désinscription et liste des inscriptions du participant connecté.
   - name: Auth
@@ -57,6 +62,108 @@ paths:
           $ref: "#/components/responses/InvalidQueryParam"
         "500":
           $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Events]
+      operationId: createEvent
+      summary: Créer un événement en brouillon (E4, US05)
+      description: |
+        Réservé au rôle `ORGANIZER`. L'événement est toujours créé en `DRAFT` et son organisateur est
+        celui du jeton, jamais une valeur du corps : tout champ inconnu est refusé (`422`, code de champ
+        `UNKNOWN_FIELD`), y compris `status`, `organizerId` et `organizer`.
+
+        Le jeton puis le rôle sont vérifiés avant le corps : un appel sans jeton renvoie `401`, un jeton
+        d'un autre rôle `403`, même si le corps est invalide.
+
+        Le header `Location` pointe vers `GET /events/{id}`, lisible par l'organisateur avec le même jeton.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEventRequest"
+      responses:
+        "201":
+          description: Événement créé en `DRAFT`.
+          headers:
+            Location:
+              description: Chemin de l'événement créé.
+              schema:
+                type: string
+                example: /api/events/b1a2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventResponse"
+        "400":
+          $ref: "#/components/responses/MalformedRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          description: Corps refusé par la validation. `errors` liste chaque champ fautif.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                startsAtInThePast:
+                  summary: startsAt dans le passé
+                  value:
+                    type: /problems/validation-failed
+                    title: Validation failed
+                    status: 422
+                    detail: Request validation failed.
+                    instance: /api/events
+                    code: VALIDATION_FAILED
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                    errors:
+                      - field: startsAt
+                        code: PAST_DATE
+                        message: startsAt must be in the future.
+                invalidFields:
+                  summary: Plusieurs champs invalides
+                  value:
+                    type: /problems/validation-failed
+                    title: Validation failed
+                    status: 422
+                    detail: Request validation failed.
+                    instance: /api/events
+                    code: VALIDATION_FAILED
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                    errors:
+                      - field: title
+                        code: MIN_LENGTH
+                        message: title must contain at least 3 characters.
+                      - field: endsAt
+                        code: INVALID_RANGE
+                        message: endsAt must be after startsAt.
+                      - field: capacity
+                        code: MIN_VALUE
+                        message: capacity must be >= 1.
+                organizerInBody:
+                  summary: Organisateur fourni dans le corps
+                  value:
+                    type: /problems/validation-failed
+                    title: Validation failed
+                    status: 422
+                    detail: Request validation failed.
+                    instance: /api/events
+                    code: VALIDATION_FAILED
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                    errors:
+                      - field: organizerId
+                        code: UNKNOWN_FIELD
+                        message: organizerId is not allowed.
+        "500":
+          $ref: "#/components/responses/InternalError"
   /events/{id}:
     get:
       tags: [Events]
@@ -65,8 +172,14 @@ paths:
       description: |
         Un événement `PUBLISHED` ou `CANCELLED` est lisible par tous. Un événement `DRAFT` n'est
         visible que de son organisateur ; pour tout autre appelant la réponse est `404`, afin de ne pas
-        révéler son existence. Cette route ne lit pas encore le jeton d'accès : un `DRAFT` renvoie donc
-        toujours `404`, y compris à son organisateur. Un identifiant qui n'est pas un UUID renvoie aussi `404`.
+        révéler son existence. Un identifiant qui n'est pas un UUID renvoie aussi `404`.
+
+        Le jeton est facultatif : il sert seulement à reconnaître l'organisateur d'un `DRAFT`. Sans jeton,
+        ou avec un jeton invalide ou expiré, l'appelant est anonyme ; la route ne répond jamais `401`.
+        Un organisateur dont le jeton a expiré reçoit donc `404` sur son propre brouillon.
+      security:
+        - {}
+        - bearerAuth: []
       parameters:
         - name: id
           in: path
@@ -86,6 +199,173 @@ paths:
                 $ref: "#/components/schemas/EventResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Events]
+      operationId: updateEvent
+      summary: Modifier un événement (E5, US07)
+      description: |
+        Réservé au rôle `ORGANIZER`, propriétaire de l'événement. Le corps contient tout ou partie des
+        champs modifiables ; un champ absent reste inchangé, `null` est refusé. Les règles de chaque champ
+        sont celles de `POST /events`. Tout autre champ est refusé (`422`, code de champ `UNKNOWN_FIELD`),
+        y compris `status` et `organizerId`. Un corps vide `{}` ne modifie rien.
+
+        Règles qui dépendent de l'événement stocké : un **nouveau** `startsAt` doit être dans le futur
+        (renvoyer la valeur stockée est accepté, un événement passé reste modifiable) ; après modification,
+        `endsAt` reste strictement après `startsAt` (`INVALID_RANGE`, sur `endsAt` s'il est envoyé, sinon
+        sur `startsAt`).
+
+        Ordre des contrôles, la première erreur l'emporte : jeton (`401`), rôle (`403`), champs du corps
+        (`422`), existence et propriété (`404` pour un `DRAFT` d'un autre organisateur, `403` pour un
+        événement `PUBLISHED` ou `CANCELLED` d'un autre organisateur), statut (`409 EVENT_NOT_EDITABLE`
+        si `CANCELLED`), dates (`422`), capacité (`409 CAPACITY_BELOW_CONFIRMED`, R6).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateEventRequest"
+      responses:
+        "200":
+          description: L'événement modifié.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventResponse"
+        "400":
+          $ref: "#/components/responses/MalformedRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: Rôle autre que `ORGANIZER`, ou événement `PUBLISHED` ou `CANCELLED` d'un autre organisateur.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                notOrganizer:
+                  summary: Rôle insuffisant
+                  value:
+                    type: /problems/forbidden
+                    title: Forbidden
+                    status: 403
+                    detail: Organizer role required.
+                    instance: /api/events/00000000-0000-4000-8200-000000000010
+                    code: FORBIDDEN
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                notOwner:
+                  summary: Événement d'un autre organisateur
+                  value:
+                    type: /problems/forbidden
+                    title: Forbidden
+                    status: 403
+                    detail: Only the organizer of this event can edit it.
+                    instance: /api/events/00000000-0000-4000-8200-000000000010
+                    code: FORBIDDEN
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Événement annulé, ou capacité inférieure aux inscriptions confirmées (R6).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                eventNotEditable:
+                  summary: Événement annulé
+                  value:
+                    type: /problems/event-not-editable
+                    title: Event not editable
+                    status: 409
+                    detail: A cancelled event cannot be edited.
+                    instance: /api/events/00000000-0000-4000-8200-000000000010
+                    code: EVENT_NOT_EDITABLE
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                capacityBelowConfirmed:
+                  summary: Capacité sous les inscrits confirmés (R6)
+                  value:
+                    type: /problems/capacity-below-confirmed
+                    title: Capacity below confirmed registrations
+                    status: 409
+                    detail: capacity cannot be lower than confirmedCount (12).
+                    instance: /api/events/00000000-0000-4000-8200-000000000010
+                    code: CAPACITY_BELOW_CONFIRMED
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+        "422":
+          description: Corps refusé par la validation. `errors` liste chaque champ fautif.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalidFields:
+                  summary: Champs invalides
+                  value:
+                    type: /problems/validation-failed
+                    title: Validation failed
+                    status: 422
+                    detail: Request validation failed.
+                    instance: /api/events/00000000-0000-4000-8200-000000000010
+                    code: VALIDATION_FAILED
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                    errors:
+                      - field: title
+                        code: MIN_LENGTH
+                        message: title must contain at least 3 characters.
+                      - field: capacity
+                        code: INVALID_TYPE
+                        message: capacity must be an integer.
+                startsAtAfterStoredEnd:
+                  summary: Nouveau startsAt après le endsAt stocké
+                  value:
+                    type: /problems/validation-failed
+                    title: Validation failed
+                    status: 422
+                    detail: Request validation failed.
+                    instance: /api/events/00000000-0000-4000-8200-000000000010
+                    code: VALIDATION_FAILED
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                    errors:
+                      - field: startsAt
+                        code: INVALID_RANGE
+                        message: startsAt must be before endsAt.
+                statusInBody:
+                  summary: Statut fourni dans le corps
+                  value:
+                    type: /problems/validation-failed
+                    title: Validation failed
+                    status: 422
+                    detail: Request validation failed.
+                    instance: /api/events/00000000-0000-4000-8200-000000000010
+                    code: VALIDATION_FAILED
+                    requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+                    errors:
+                      - field: status
+                        code: UNKNOWN_FIELD
+                        message: status is not allowed.
         "500":
           $ref: "#/components/responses/InternalError"
   /auth/register:
@@ -240,6 +520,41 @@ paths:
                 $ref: "#/components/schemas/UserResponse"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /me/events:
+    get:
+      tags: [Events]
+      operationId: listMyEvents
+      summary: Événements de l'organisateur connecté (E3, US05)
+      description: |
+        Réservé au rôle `ORGANIZER`. Renvoie tous les événements de l'organisateur du jeton, quel que soit
+        leur statut, **passés inclus** (aucun filtre de date implicite). Même pagination et même tri que
+        `GET /events`, avec le filtre `status`. Les paramètres de `GET /events` absents de la liste
+        ci-dessous (`from`, `to`, `category`, `q`) sont refusés : `400 INVALID_QUERY_PARAM`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Status"
+        - $ref: "#/components/parameters/Sort"
+      responses:
+        "200":
+          description: Page des événements de l'organisateur (brouillons, publiés, annulés, passés inclus).
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventListResponse"
+        "400":
+          $ref: "#/components/responses/InvalidQueryParam"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
   /events/{id}/registrations:
@@ -441,6 +756,14 @@ components:
         type: string
         enum: [startsAt, -startsAt, createdAt, -createdAt, title, -title]
         default: startsAt
+    Status:
+      name: status
+      in: query
+      description: |
+        Un ou plusieurs statuts séparés par des virgules, par exemple `DRAFT,PUBLISHED`.
+        Valeurs : `DRAFT`, `PUBLISHED`, `CANCELLED`. Absent : tous les statuts.
+      schema:
+        type: string
     RegistrationStatus:
       name: status
       in: query
@@ -579,113 +902,87 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/Event"
-    RegistrationStatus:
-      type: string
-      enum: [CONFIRMED, WAITLISTED, CANCELLED]
-    CreateRegistrationRequest:
+    CreateEventRequest:
       type: object
+      required: [title, category, location, startsAt, endsAt, capacity]
       additionalProperties: false
-      description: Corps optionnel compatible avec le formulaire Front ; l'identité provient toujours du jeton JWT.
       properties:
-        participantName:
-          type: string
-          minLength: 2
-          maxLength: 80
-        email:
-          type: string
-          format: email
-          maxLength: 254
-        notes:
-          type: string
-          maxLength: 300
-    Registration:
-      type: object
-      required: [id, eventId, userId, status, position, createdAt]
-      properties:
-        id:
-          type: string
-          format: uuid
-        eventId:
-          type: string
-          format: uuid
-        userId:
-          type: string
-          format: uuid
-        status:
-          $ref: "#/components/schemas/RegistrationStatus"
-        position:
-          type: ["integer", "null"]
-        createdAt:
-          type: string
-          format: date-time
-      example:
-        id: 00000000-0000-4000-8300-000000000099
-        eventId: 00000000-0000-4000-8200-000000000001
-        userId: 00000000-0000-4000-8100-000000000003
-        status: CONFIRMED
-        position: null
-        createdAt: "2026-12-04T09:30:00.000Z"
-    RegistrationResponse:
-      type: object
-      required: [data]
-      properties:
-        data:
-          $ref: "#/components/schemas/Registration"
-    MyRegistrationEventSummary:
-      type: object
-      required: [id, title, description, category, location, startsAt, endsAt, status]
-      properties:
-        id:
-          type: string
-          format: uuid
         title:
           type: string
+          minLength: 3
+          maxLength: 120
+          description: Espaces retirés en début et fin avant validation.
         description:
           type: string
+          maxLength: 5000
+          default: ""
         category:
           $ref: "#/components/schemas/EventCategory"
         location:
           type: string
+          minLength: 1
+          maxLength: 200
+          description: Texte libre, espaces retirés en début et fin avant validation.
         startsAt:
           type: string
           format: date-time
+          description: ISO 8601 UTC avec suffixe `Z`, dans le futur (`PAST_DATE` sinon).
         endsAt:
           type: string
           format: date-time
-        status:
-          $ref: "#/components/schemas/EventStatus"
-    MyRegistrationItem:
+          description: ISO 8601 UTC avec suffixe `Z`, strictement après `startsAt` (`INVALID_RANGE` sinon).
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: R1, capacité d'au moins 1 place.
+      example:
+        title: TypeScript Workshop
+        description: Hands-on session.
+        category: WORKSHOP
+        location: Hub Central, 12 rue de la République, Lyon
+        startsAt: "2027-06-10T18:00:00Z"
+        endsAt: "2027-06-10T21:00:00Z"
+        capacity: 30
+    UpdateEventRequest:
       type: object
-      required: [id, eventId, status, position, promotedAt, createdAt, event]
+      additionalProperties: false
+      description: Tout ou partie des champs modifiables ; un champ absent reste inchangé.
       properties:
-        id:
+        title:
           type: string
-          format: uuid
-        eventId:
+          minLength: 3
+          maxLength: 120
+          description: Espaces retirés en début et fin avant validation.
+        description:
           type: string
-          format: uuid
-        status:
-          $ref: "#/components/schemas/RegistrationStatus"
-        position:
-          type: ["integer", "null"]
-        promotedAt:
-          type: ["string", "null"]
+          maxLength: 5000
+          description: '`""` pour vider la description.'
+        category:
+          $ref: "#/components/schemas/EventCategory"
+        location:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Texte libre, espaces retirés en début et fin avant validation.
+        startsAt:
+          type: string
           format: date-time
-        createdAt:
+          description: |
+            ISO 8601 UTC avec suffixe `Z`. Une nouvelle valeur doit être dans le futur (`PAST_DATE`) ;
+            la valeur stockée peut être renvoyée telle quelle.
+        endsAt:
           type: string
           format: date-time
-        event:
-          $ref: "#/components/schemas/MyRegistrationEventSummary"
-    MyRegistrationsResponse:
-      type: object
-      required: [data, meta]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/MyRegistrationItem"
-        meta:
-          $ref: "#/components/schemas/PaginationMeta"
+          description: ISO 8601 UTC avec suffixe `Z`, strictement après `startsAt` une fois la modification appliquée.
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: R1 ; ne peut pas descendre sous `confirmedCount` (R6, `409 CAPACITY_BELOW_CONFIRMED`).
+      example:
+        title: TypeScript Workshop (advanced)
+        capacity: 40
     UserRole:
       type: string
       enum: [PARTICIPANT, ORGANIZER]
@@ -815,7 +1112,7 @@ components:
           description: |
             Code stable : `UNKNOWN_PARAMETER` (query), `UNKNOWN_FIELD` (corps), `INVALID_TYPE`,
             `INVALID_FORMAT`, `INVALID_VALUE`, `MIN_VALUE`, `MAX_VALUE`, `MIN_LENGTH`, `MAX_LENGTH`,
-            `INVALID_RANGE`.
+            `INVALID_RANGE`, `PAST_DATE`.
         message:
           type: string
     ErrorCode:
@@ -869,6 +1166,113 @@ components:
           description: Présent uniquement pour les erreurs de validation.
           items:
             $ref: "#/components/schemas/FieldError"
+    RegistrationStatus:
+      type: string
+      enum: [CONFIRMED, WAITLISTED, CANCELLED]
+    CreateRegistrationRequest:
+      type: object
+      additionalProperties: false
+      description: Corps optionnel compatible avec le formulaire Front ; l'identité provient toujours du jeton JWT.
+      properties:
+        participantName:
+          type: string
+          minLength: 2
+          maxLength: 80
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        notes:
+          type: string
+          maxLength: 300
+    Registration:
+      type: object
+      required: [id, eventId, userId, status, position, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/RegistrationStatus"
+        position:
+          type: ["integer", "null"]
+        createdAt:
+          type: string
+          format: date-time
+      example:
+        id: 00000000-0000-4000-8300-000000000099
+        eventId: 00000000-0000-4000-8200-000000000001
+        userId: 00000000-0000-4000-8100-000000000003
+        status: CONFIRMED
+        position: null
+        createdAt: "2026-12-04T09:30:00.000Z"
+    RegistrationResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/Registration"
+    MyRegistrationEventSummary:
+      type: object
+      required: [id, title, description, category, location, startsAt, endsAt, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        category:
+          $ref: "#/components/schemas/EventCategory"
+        location:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        status:
+          $ref: "#/components/schemas/EventStatus"
+    MyRegistrationItem:
+      type: object
+      required: [id, eventId, status, position, promotedAt, createdAt, event]
+      properties:
+        id:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/RegistrationStatus"
+        position:
+          type: ["integer", "null"]
+        promotedAt:
+          type: ["string", "null"]
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        event:
+          $ref: "#/components/schemas/MyRegistrationEventSummary"
+    MyRegistrationsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/MyRegistrationItem"
+        meta:
+          $ref: "#/components/schemas/PaginationMeta"
 
   responses:
     InvalidQueryParam:
@@ -981,6 +1385,36 @@ components:
             instance: /api/me
             code: UNAUTHENTICATED
             requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+    Forbidden:
+      description: Jeton valide, mais rôle ou propriété insuffisants pour cette action.
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/X-Request-Id"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            organizerRoleRequired:
+              summary: Route réservée au rôle ORGANIZER
+              value:
+                type: /problems/forbidden
+                title: Forbidden
+                status: 403
+                detail: Organizer role required.
+                instance: /api/me/events
+                code: FORBIDDEN
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+            ownEventRegistration:
+              summary: Organisateur qui s'inscrit à son propre événement
+              value:
+                type: /problems/forbidden
+                title: Forbidden
+                status: 403
+                detail: Organizers cannot register for their own events.
+                instance: /api/events/00000000-0000-4000-8200-000000000001/registrations
+                code: FORBIDDEN
+                requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
     InternalError:
       description: Erreur serveur non prévue. Aucun détail interne n'est exposé.
       headers:
@@ -997,23 +1431,6 @@ components:
             detail: An unexpected error occurred.
             instance: /api/events
             code: INTERNAL_ERROR
-            requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
-    Forbidden:
-      description: Rôle ou propriété interdisant l'action (ex. organisateur sur son propre événement).
-      headers:
-        X-Request-Id:
-          $ref: "#/components/headers/X-Request-Id"
-      content:
-        application/problem+json:
-          schema:
-            $ref: "#/components/schemas/Problem"
-          example:
-            type: /problems/forbidden
-            title: Forbidden
-            status: 403
-            detail: Organizers cannot register for their own events.
-            instance: /api/events/00000000-0000-4000-8200-000000000001/registrations
-            code: FORBIDDEN
             requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
     RegistrationConflict:
       description: Conflit métier lors de l'inscription (`ALREADY_REGISTERED` ou `EVENT_FULL`).

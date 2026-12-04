@@ -1,7 +1,22 @@
 import type { Request, Response } from "express";
+import { parseBody } from "../../http/parse-body.js";
+import { findAuthUser, getAuthUser } from "../auth/auth.middleware.js";
 import { toEventResponse } from "./event.presenter.js";
-import { parseListEventsQuery } from "./event.query.js";
-import type { EventService } from "./event.service.js";
+import { parseListEventsQuery, parseListMyEventsQuery } from "./event.query.js";
+import { createEventSchema, updateEventSchema } from "./event.schema.js";
+import type { EventService, PaginatedEvents } from "./event.service.js";
+
+function toEventListResponse(result: PaginatedEvents) {
+  return {
+    data: result.items.map(toEventResponse),
+    meta: {
+      page: result.page,
+      pageSize: result.pageSize,
+      totalItems: result.totalItems,
+      totalPages: result.totalPages,
+    },
+  };
+}
 
 export class EventController {
   constructor(private readonly events: EventService) {}
@@ -10,22 +25,37 @@ export class EventController {
   readonly list = async (req: Request, res: Response): Promise<void> => {
     const params = parseListEventsQuery(req.query);
     const result = await this.events.listPublished(params);
-    res.status(200).json({
-      data: result.items.map(toEventResponse),
-      meta: {
-        page: result.page,
-        pageSize: result.pageSize,
-        totalItems: result.totalItems,
-        totalPages: result.totalPages,
-      },
-    });
+    res.status(200).json(toEventListResponse(result));
   };
 
-  /** E2 — `GET /events/{id}` (US10). */
+  /** E2 — `GET /events/{id}` (US10). Mounted behind `identifyCaller`: a DRAFT is only visible to its organizer. */
   readonly getById = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
-    // Authentication (US02/US03) is not implemented yet: every caller is anonymous, so a DRAFT event is always a 404.
-    const viewerId = null;
+    const viewerId = findAuthUser(res)?.id ?? null;
     const event = await this.events.getVisibleById(req.params.id, viewerId);
     res.status(200).json({ data: toEventResponse(event) });
+  };
+
+  /** E4 — `POST /events` (US05). Mounted behind `requireAuth` and `requireRole(ORGANIZER)`. */
+  readonly create = async (req: Request, res: Response): Promise<void> => {
+    const input = parseBody(createEventSchema, req.body);
+    const event = await this.events.createDraft(getAuthUser(res).id, input);
+    res
+      .status(201)
+      .location(`${req.baseUrl}/${event.id}`)
+      .json({ data: toEventResponse(event) });
+  };
+
+  /** E5 — `PATCH /events/{id}` (US07). Mounted behind `requireAuth` and `requireRole(ORGANIZER)`. */
+  readonly update = async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+    const changes = parseBody(updateEventSchema, req.body);
+    const event = await this.events.update(req.params.id, getAuthUser(res).id, changes);
+    res.status(200).json({ data: toEventResponse(event) });
+  };
+
+  /** E3 — `GET /me/events` (US05). Mounted behind `requireAuth` and `requireRole(ORGANIZER)`. */
+  readonly listMine = async (req: Request, res: Response): Promise<void> => {
+    const params = parseListMyEventsQuery(req.query);
+    const result = await this.events.listByOrganizer(getAuthUser(res).id, params);
+    res.status(200).json(toEventListResponse(result));
   };
 }

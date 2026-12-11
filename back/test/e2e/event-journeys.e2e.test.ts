@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import bcrypt from "bcrypt";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PrismaClient } from "../../generated/prisma/client.js";
-import { EventCategory, EventStatus, RegistrationStatus, UserRole } from "../../generated/prisma/enums.js";
+import { EventCategory, EventStatus, RegistrationStatus } from "../../generated/prisma/enums.js";
 import { createPrismaClient } from "../../src/lib/prisma.js";
 import { DAY_MS, HOUR_MS, deleteUsersAndTheirData } from "../support/fixtures.js";
 import { DATABASE_URL, request } from "../support/http.js";
@@ -23,6 +22,13 @@ interface EventResource {
   capacity: number;
   confirmedCount: number;
   remainingSeats: number;
+  waitlistCount: number;
+}
+
+interface RegistrationResource {
+  userId: string;
+  status: RegistrationStatus;
+  position: number | null;
 }
 
 interface Session {
@@ -32,13 +38,19 @@ interface Session {
 }
 
 interface MyRegistrationsBody {
-  data: { eventId: string; status: RegistrationStatus; event: { title: string; status: EventStatus } }[];
+  data: {
+    eventId: string;
+    status: RegistrationStatus;
+    position: number | null;
+    promotedAt: string | null;
+    event: { title: string; status: EventStatus };
+  }[];
 }
 
 /**
  * User journeys against the API process (`src/server.ts`), over HTTP only: accounts sign up and log in for real
- * (bcrypt, JWT issued by the API), no token is forged and the database is only touched to provision the organizer
- * and to clean up.
+ * (bcrypt, JWT issued by the API), the organizer gets their role through the API too, no token is forged and the
+ * database is only touched to clean up.
  */
 describe("Event journeys (e2e)", () => {
   let prisma: PrismaClient;
@@ -95,16 +107,12 @@ describe("Event journeys (e2e)", () => {
   beforeAll(async () => {
     prisma = createPrismaClient(DATABASE_URL);
     await cleanup();
-    // No API route creates an organizer (sign-up always gives PARTICIPANT): it is provisioned like the seed does.
-    await prisma.user.create({
-      data: {
-        email: organizerEmail,
-        displayName: "E2E Organizer",
-        role: UserRole.ORGANIZER,
-        passwordHash: await bcrypt.hash(PASSWORD, 10),
-      },
-    });
     server = await startServer(serverEnv());
+    // Sign-up always gives PARTICIPANT: the organizer upgrades their own account (US22), then logs in again.
+    const participant = await signUp("organizer");
+    expect(participant.email).toBe(organizerEmail);
+    const upgraded = await call("/api/me/organizer-role", { method: "POST", token: participant.token });
+    expect(upgraded.status).toBe(200);
   });
 
   afterAll(async () => {
@@ -188,7 +196,7 @@ describe("Event journeys (e2e)", () => {
     ]);
   });
 
-  it("two participants race for the last seat, then the organizer cancels the event for everyone", async () => {
+  it("two participants race for the last seat, the waitlist moves up, then the organizer cancels the event", async () => {
     const organizer = await logIn(organizerEmail);
     const [grace, hedy] = await Promise.all([signUp("grace"), signUp("hedy")]);
 
@@ -200,32 +208,58 @@ describe("Event journeys (e2e)", () => {
     const eventPath = `/api/events/${dataOf<EventResource>(created).id}`;
     expect((await call(`${eventPath}/publish`, { method: "POST", token: organizer.token })).status).toBe(200);
 
-    // Both register at the same time: exactly one gets the seat.
+    // Both register at the same time: exactly one gets the seat, the other is first on the waitlist (US20).
     const attempts = await Promise.all(
-      [grace, hedy].map(async (participant) => ({
-        participant,
-        response: await call(`${eventPath}/registrations`, { method: "POST", token: participant.token }),
-      })),
+      [grace, hedy].map(async (participant) => {
+        const response = await call(`${eventPath}/registrations`, { method: "POST", token: participant.token });
+        expect(response.status).toBe(201);
+        return { participant, registration: dataOf<RegistrationResource>(response) };
+      }),
     );
-    const winners = attempts.filter(({ response }) => response.status === 201);
-    const losers = attempts.filter(({ response }) => response.status === 409 && codeOf(response) === "EVENT_FULL");
-    expect([winners.length, losers.length]).toEqual([1, 1]);
-    const loser = losers[0]?.participant;
-    if (loser === undefined) {
-      throw new Error("One participant must have been refused.");
+    const winner = attempts.find(({ registration }) => registration.status === RegistrationStatus.CONFIRMED);
+    const queued = attempts.find(({ registration }) => registration.status === RegistrationStatus.WAITLISTED);
+    expect([winner?.registration.position, queued?.registration.position]).toEqual([null, 1]);
+    if (winner === undefined || queued === undefined) {
+      throw new Error("One participant must be confirmed and the other waitlisted.");
     }
+    expect(dataOf<EventResource>(await call(eventPath))).toMatchObject({
+      confirmedCount: 1,
+      remainingSeats: 0,
+      waitlistCount: 1,
+    });
 
-    // A second seat lets the other one in; the capacity can then no longer drop below the 2 confirmed seats.
-    const enlarged = await call(eventPath, { method: "PATCH", token: organizer.token, body: { capacity: 2 } });
-    expect(enlarged.status).toBe(200);
-    expect((await call(`${eventPath}/registrations`, { method: "POST", token: loser.token })).status).toBe(201);
-    const shrunk = await call(eventPath, { method: "PATCH", token: organizer.token, body: { capacity: 1 } });
-    expect([shrunk.status, codeOf(shrunk)]).toEqual([409, "CAPACITY_BELOW_CONFIRMED"]);
+    // The winner cancels: the seat goes to the first one waiting, with nothing for them to do (US21).
+    const leave = await call(`${eventPath}/registrations/me`, { method: "DELETE", token: winner.participant.token });
+    expect(leave.status).toBe(204);
+    expect(dataOf<EventResource>(await call(eventPath))).toMatchObject({ confirmedCount: 1, waitlistCount: 0 });
+    const promoted = (
+      await call("/api/me/registrations?timeframe=upcoming", { token: queued.participant.token })
+    ).json<MyRegistrationsBody>();
+    expect(promoted.data.map(({ status, position }) => ({ status, position }))).toEqual([
+      { status: RegistrationStatus.CONFIRMED, position: null },
+    ]);
+    expect(typeof promoted.data[0]?.promotedAt).toBe("string");
+
+    // Registering again puts the former winner back in the queue, behind the confirmed participant.
+    const rejoined = await call(`${eventPath}/registrations`, { method: "POST", token: winner.participant.token });
+    expect(rejoined.status).toBe(201);
+    expect(dataOf<RegistrationResource>(rejoined)).toMatchObject({ status: RegistrationStatus.WAITLISTED, position: 1 });
+    const registrants = dataOf<{ email: string; status: RegistrationStatus }[]>(
+      await call(`${eventPath}/registrations`, { token: organizer.token }),
+    );
+    expect(registrants.map(({ email, status }) => ({ email, status }))).toEqual([
+      { email: queued.participant.email, status: RegistrationStatus.CONFIRMED },
+      { email: winner.participant.email, status: RegistrationStatus.WAITLISTED },
+    ]);
 
     // The organizer cancels: every registration is cancelled with it and the event is frozen.
     const cancelled = await call(`${eventPath}/cancel`, { method: "POST", token: organizer.token });
     expect(cancelled.status).toBe(200);
-    expect(dataOf<EventResource>(cancelled)).toMatchObject({ status: EventStatus.CANCELLED, confirmedCount: 0 });
+    expect(dataOf<EventResource>(cancelled)).toMatchObject({
+      status: EventStatus.CANCELLED,
+      confirmedCount: 0,
+      waitlistCount: 0,
+    });
 
     for (const participant of [grace, hedy]) {
       const past = (await call("/api/me/registrations?timeframe=past", { token: participant.token })).json<MyRegistrationsBody>();

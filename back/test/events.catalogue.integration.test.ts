@@ -17,6 +17,7 @@ interface EventResource {
   capacity: number;
   confirmedCount: number;
   remainingSeats: number;
+  waitlistCount: number;
   status: EventStatus;
   organizer: { id: string; displayName: string };
   createdAt: string;
@@ -162,7 +163,7 @@ describe("Public catalogue: GET /events and GET /events/{id} (E1, E2, PostgreSQL
       expect(body.meta).toEqual({ page: 1, pageSize: 20, totalItems: 4, totalPages: 1 });
     });
 
-    it("serializes the Event resource with a seat count based on CONFIRMED registrations only", async () => {
+    it("serializes the Event resource: seats count CONFIRMED registrations only, the waitlist WAITLISTED ones", async () => {
       const body = (await api.request(`/api/events?${WINDOW}&q=alpha`)).json<EventListBody>();
       const [event] = body.data;
 
@@ -178,6 +179,7 @@ describe("Public catalogue: GET /events and GET /events/{id} (E1, E2, PostgreSQL
         capacity: 10,
         confirmedCount: 1,
         remainingSeats: 9,
+        waitlistCount: 1,
         status: EventStatus.PUBLISHED,
         organizer: { id: organizerId, displayName: "Catalogue Org" },
         createdAt: event?.createdAt,

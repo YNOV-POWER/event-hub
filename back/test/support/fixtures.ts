@@ -12,7 +12,8 @@ export const DAY_MS = 24 * HOUR_MS;
  * - `8961`-`8963`: events.catalogue.integration
  * - `8981`-`8983`: events.lifecycle.integration
  * - `8991`-`8993`: registrations.integration
- * - `8994`-`8996`: security.integration
+ * - `8994`-`8996`: security.integration, `8994` shared with events.dashboard.integration and `8995` with
+ *   auth.self-service.integration
  */
 export function namespacedId(namespace: string, index: number): string {
   return `00000000-0000-4000-${namespace}-${String(index).padStart(12, "0")}`;

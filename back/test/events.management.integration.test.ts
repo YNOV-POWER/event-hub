@@ -17,6 +17,7 @@ interface EventResource {
   capacity: number;
   confirmedCount: number;
   remainingSeats: number;
+  waitlistCount: number;
   status: EventStatus;
   organizer: { id: string; displayName: string };
   createdAt: string;
@@ -117,7 +118,8 @@ describe("Organizer event management: POST /events, PATCH /events/{id}, GET /me/
       signToken(alice, UserRole.PARTICIPANT),
     ]);
 
-    api = await startTestApi(prisma);
+    // The same organizer sends far more than the default 30 event mutations per minute (US24).
+    api = await startTestApi(prisma, { sensitiveRateLimit: { limit: 1_000, windowMs: 60_000 } });
   });
 
   afterAll(async () => {
@@ -158,6 +160,7 @@ describe("Organizer event management: POST /events, PATCH /events/{id}, GET /me/
         capacity: 30,
         confirmedCount: 0,
         remainingSeats: 30,
+        waitlistCount: 0,
         status: EventStatus.DRAFT,
         organizer: { id: organizerId, displayName: "Manager Org" },
         createdAt: data.createdAt,
@@ -340,7 +343,8 @@ describe("Organizer event management: POST /events, PATCH /events/{id}, GET /me/
 
     it("serializes a capacity decrease and a concurrent registration: confirmedCount never exceeds capacity", async () => {
       // Each event has 1 confirmed seat out of 2. Alice takes the last seat while the organizer lowers capacity to 1:
-      // whichever locks the event first wins, the other must be refused.
+      // whichever locks the event first wins. Registration first: she is confirmed and the decrease is refused (R6).
+      // Decrease first: the event is full, so she joins the waitlist (US20).
       const outcomes = await Promise.all(
         raceEvents.map(async (id) => {
           const [registration, capacityChange] = await Promise.all([
@@ -351,13 +355,20 @@ describe("Organizer event management: POST /events, PATCH /events/{id}, GET /me/
         }),
       );
 
-      const codeOf = (response: ApiResponse) =>
-        response.status < 300 ? response.status : `${response.status} ${response.json<{ code: string }>().code}`;
+      const outcomeOf = (response: ApiResponse): string => {
+        if (response.status >= 300) {
+          return `${response.status} ${response.json<{ code: string }>().code}`;
+        }
+        if (response.status === 201) {
+          return `201 ${response.json<{ data: { status: RegistrationStatus } }>().data.status}`;
+        }
+        return String(response.status);
+      };
       for (const { id, registration, capacityChange } of outcomes) {
-        expect([[201, "409 CAPACITY_BELOW_CONFIRMED"], ["409 EVENT_FULL", 200]]).toContainEqual([
-          codeOf(registration),
-          codeOf(capacityChange),
-        ]);
+        expect([
+          ["201 CONFIRMED", "409 CAPACITY_BELOW_CONFIRMED"],
+          ["201 WAITLISTED", "200"],
+        ]).toContainEqual([outcomeOf(registration), outcomeOf(capacityChange)]);
         const event = await stored(id);
         const confirmed = await prisma.registration.count({ where: { eventId: id, status: RegistrationStatus.CONFIRMED } });
         expect(confirmed).toBeLessThanOrEqual(event.capacity);

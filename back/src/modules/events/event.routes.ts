@@ -34,3 +34,10 @@ export function createMyEventsRouter(controller: EventController, organizerOnly:
   router.get("/", ...organizerOnly, controller.listMine);
   return router;
 }
+
+/** `/me/dashboard` (US27 / SCRUM-70). */
+export function createMyDashboardRouter(controller: EventController, organizerOnly: OrganizerGuards): Router {
+  const router = Router();
+  router.get("/", ...organizerOnly, controller.dashboard);
+  return router;
+}

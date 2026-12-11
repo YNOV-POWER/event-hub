@@ -1,7 +1,8 @@
 import type { Request, Response } from "express";
+import { InvalidQueryParamError } from "../../errors/app-error.js";
 import { parseBody } from "../../http/parse-body.js";
 import { findAuthUser, getAuthUser } from "../auth/auth.middleware.js";
-import { toEventResponse } from "./event.presenter.js";
+import { toEventResponse, toOrganizerDashboardResponse } from "./event.presenter.js";
 import { parseListEventsQuery, parseListMyEventsQuery } from "./event.query.js";
 import { createEventSchema, updateEventSchema } from "./event.schema.js";
 import type { EventService, PaginatedEvents } from "./event.service.js";
@@ -67,5 +68,21 @@ export class EventController {
     const params = parseListMyEventsQuery(req.query);
     const result = await this.events.listByOrganizer(getAuthUser(res).id, params);
     res.status(200).json(toEventListResponse(result));
+  };
+
+  /** US27 (SCRUM-70) — `GET /me/dashboard`. Mounted behind `requireAuth` and `requireRole(ORGANIZER)`. */
+  readonly dashboard = async (req: Request, res: Response): Promise<void> => {
+    const unknownKeys = Object.keys(req.query);
+    if (unknownKeys.length > 0) {
+      throw new InvalidQueryParamError(
+        unknownKeys.map((field) => ({
+          field,
+          code: "UNKNOWN_FIELD",
+          message: `${field} is not a supported query parameter.`,
+        })),
+      );
+    }
+    const result = await this.events.getOrganizerDashboard(getAuthUser(res).id);
+    res.status(200).json({ data: toOrganizerDashboardResponse(result) });
   };
 }

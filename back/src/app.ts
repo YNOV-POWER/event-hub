@@ -18,7 +18,11 @@ import { ConsoleEventChangeNotifier } from "./modules/events/event-change.notifi
 import type { EventChangeNotifier } from "./modules/events/event-change.notifier.js";
 import { EventController } from "./modules/events/event.controller.js";
 import { PrismaEventRepository } from "./modules/events/event.repository.js";
-import { createEventRouter, createMyEventsRouter } from "./modules/events/event.routes.js";
+import {
+  createEventRouter,
+  createMyDashboardRouter,
+  createMyEventsRouter,
+} from "./modules/events/event.routes.js";
 import type { OrganizerGuards } from "./modules/events/event.routes.js";
 import { EventService } from "./modules/events/event.service.js";
 import { UserRole } from "../generated/prisma/enums.js";
@@ -105,6 +109,7 @@ export function createApp({ prisma, jwtSecret, security, eventChangeNotifier }: 
     ),
   );
   app.use(`${API_BASE_PATH}/me/events`, createMyEventsRouter(eventController, organizerOnly));
+  app.use(`${API_BASE_PATH}/me/dashboard`, createMyDashboardRouter(eventController, organizerOnly));
 
   const authController = new AuthController(authService);
   app.use(`${API_BASE_PATH}/auth`, createAuthRouter(authController, {

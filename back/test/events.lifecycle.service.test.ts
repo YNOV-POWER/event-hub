@@ -31,6 +31,7 @@ function buildEvent(id: string, overrides: Partial<EventDetails> = {}): EventDet
     endsAt: new Date(startsAt.getTime() + 3 * 3_600_000),
     capacity: 30,
     confirmedCount: 0,
+    waitlistCount: 0,
     status: EventStatus.DRAFT,
     organizer: { id: ORGANIZER_ID, displayName: "Grace" },
     createdAt: NOW,
@@ -56,6 +57,17 @@ class InMemoryEventRepository implements EventRepository {
 
   findByOrganizer(): Promise<EventPage> {
     return Promise.reject(new Error("Not used by these tests."));
+  }
+
+  findDashboardEvents(organizerId: string, now: Date): Promise<EventDetails[]> {
+    return Promise.resolve(
+      [...this.events.values()].filter(
+        (event) =>
+          event.organizer.id === organizerId &&
+          (event.status === EventStatus.DRAFT ||
+            (event.status === EventStatus.PUBLISHED && event.endsAt >= now)),
+      ),
+    );
   }
 
   findById(id: string): Promise<EventDetails | null> {
@@ -302,11 +314,79 @@ describe("Notification de changement de date ou de lieu (US18 / SCRUM-54)", () =
   });
 });
 
+describe("EventService.getOrganizerDashboard (US27 / SCRUM-70)", () => {
+  it("calcule les métriques agrégées, limite upcomingEvents à 4 et identifie les alertes", async () => {
+    const dec10 = new Date("2026-12-10T18:00:00.000Z");
+    const dec15 = new Date("2026-12-15T18:00:00.000Z");
+    const jan05 = new Date("2027-01-05T18:00:00.000Z");
+    const jan12 = new Date("2027-01-12T18:00:00.000Z");
+    const jan20 = new Date("2027-01-20T18:00:00.000Z");
+    const otherOrganizer = { id: OTHER_ORGANIZER_ID, displayName: "Alan" };
+
+    const { service } = setup([
+      buildEvent("e1", { status: EventStatus.PUBLISHED, startsAt: dec10, capacity: 10, confirmedCount: 10, waitlistCount: 3 }),
+      buildEvent("e2", { status: EventStatus.PUBLISHED, startsAt: dec15, capacity: 20, confirmedCount: 16, waitlistCount: 1 }),
+      buildEvent("e3", { status: EventStatus.PUBLISHED, startsAt: jan05, capacity: 50, confirmedCount: 10, waitlistCount: 0 }),
+      buildEvent("e4", { status: EventStatus.PUBLISHED, startsAt: jan12, capacity: 10, confirmedCount: 2, waitlistCount: 0 }),
+      buildEvent("e5", { status: EventStatus.PUBLISHED, startsAt: jan20, capacity: 10, confirmedCount: 2, waitlistCount: 0 }),
+      buildEvent("draft-1", { status: EventStatus.DRAFT, startsAt: dec15 }),
+      buildEvent("past-pub", { status: EventStatus.PUBLISHED, startsAt: PAST, endsAt: new Date(PAST.getTime() + 3_600_000) }),
+      buildEvent("cancelled", { status: EventStatus.CANCELLED, startsAt: dec10 }),
+      buildEvent("other-pub", { status: EventStatus.PUBLISHED, startsAt: dec10, organizer: otherOrganizer, waitlistCount: 9 }),
+    ]);
+
+    const dashboard = await service.getOrganizerDashboard(ORGANIZER_ID);
+
+    expect(dashboard.metrics).toEqual({
+      upcomingPublishedCount: 5,
+      upcomingThisMonthCount: 2,
+      draftsCount: 1,
+      totalConfirmedCount: 40,
+      totalCapacity: 100,
+      averageFillPercent: 40,
+      totalWaitlistCount: 4,
+      waitlistEventsCount: 2,
+    });
+    expect(dashboard.upcomingEvents.map((e) => e.id)).toEqual(["e1", "e2", "e3", "e4"]);
+    expect(dashboard.drafts.map((e) => e.id)).toEqual(["draft-1"]);
+    expect(dashboard.highlights.almostFullEvent?.id).toBe("e1");
+    expect(dashboard.highlights.topWaitlistedEvent?.id).toBe("e1");
+  });
+
+  it("renvoie des compteurs à zéro et averageFillPercent=null pour un organisateur sans événement", async () => {
+    const { service } = setup([]);
+
+    const dashboard = await service.getOrganizerDashboard(ORGANIZER_ID);
+
+    expect(dashboard).toEqual({
+      metrics: {
+        upcomingPublishedCount: 0,
+        upcomingThisMonthCount: 0,
+        draftsCount: 0,
+        totalConfirmedCount: 0,
+        totalCapacity: 0,
+        averageFillPercent: null,
+        totalWaitlistCount: 0,
+        waitlistEventsCount: 0,
+      },
+      upcomingEvents: [],
+      drafts: [],
+      highlights: {
+        almostFullEvent: null,
+        topWaitlistedEvent: null,
+      },
+    });
+  });
+});
+
 describe("Documentation OpenAPI", () => {
-  it("décrit la publication et l'annulation", () => {
-    const doc = loadOpenApiDocument() as { paths?: Record<string, { post?: { operationId?: string } }> };
+  it("décrit la publication, l'annulation et le tableau de bord organisateur", () => {
+    const doc = loadOpenApiDocument() as {
+      paths?: Record<string, { post?: { operationId?: string }; get?: { operationId?: string } }>;
+    };
 
     expect(doc.paths?.["/events/{id}/publish"]?.post?.operationId).toBe("publishEvent");
     expect(doc.paths?.["/events/{id}/cancel"]?.post?.operationId).toBe("cancelEvent");
+    expect(doc.paths?.["/me/dashboard"]?.get?.operationId).toBe("getOrganizerDashboard");
   });
 });

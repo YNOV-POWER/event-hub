@@ -6,7 +6,13 @@ import { loadOpenApiDocument } from "./docs/openapi.js";
 import { errorHandler } from "./http/middlewares/error-handler.js";
 import { notFoundHandler } from "./http/middlewares/not-found.js";
 import { requestId } from "./http/middlewares/request-id.js";
-import { apiSecurityHeaders, corsPolicy, docsSecurityHeaders, rateLimiter } from "./http/middlewares/security.js";
+import {
+  apiSecurityHeaders,
+  authenticatedRateLimiter,
+  corsPolicy,
+  docsSecurityHeaders,
+  rateLimiter,
+} from "./http/middlewares/security.js";
 import type { RateLimitOptions } from "./http/middlewares/security.js";
 import { ConsoleEventChangeNotifier } from "./modules/events/event-change.notifier.js";
 import type { EventChangeNotifier } from "./modules/events/event-change.notifier.js";
@@ -35,6 +41,8 @@ export interface SecurityOptions {
   corsOrigins: readonly string[];
   /** Per-IP limit on `POST /auth/login` (failed attempts only) and `POST /auth/register`. */
   authRateLimit: RateLimitOptions;
+  /** Per-authenticated-user limit on sensitive mutation routes (registrations, role upgrade, event mutations — US24). */
+  sensitiveRateLimit: RateLimitOptions;
   /** Reverse proxies in front of the API, used to read the client IP from `X-Forwarded-For` (Express `trust proxy`). */
   trustProxy: number;
   /** Serves Swagger UI on `/docs`. Disabled in production. */
@@ -44,6 +52,7 @@ export interface SecurityOptions {
 const DEFAULT_SECURITY: SecurityOptions = {
   corsOrigins: [],
   authRateLimit: { limit: 10, windowMs: 15 * 60 * 1000 },
+  sensitiveRateLimit: { limit: 30, windowMs: 60 * 1000 },
   trustProxy: 0,
   exposeDocs: true,
 };
@@ -56,7 +65,10 @@ export interface AppDependencies {
 }
 
 export function createApp({ prisma, jwtSecret, security, eventChangeNotifier }: AppDependencies): Express {
-  const { corsOrigins, authRateLimit, trustProxy, exposeDocs } = { ...DEFAULT_SECURITY, ...security };
+  const { corsOrigins, authRateLimit, sensitiveRateLimit, trustProxy, exposeDocs } = {
+    ...DEFAULT_SECURITY,
+    ...security,
+  };
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", trustProxy);
@@ -83,7 +95,15 @@ export function createApp({ prisma, jwtSecret, security, eventChangeNotifier }: 
       eventChangeNotifier ?? new ConsoleEventChangeNotifier(),
     ),
   );
-  app.use(`${API_BASE_PATH}/events`, createEventRouter(eventController, organizerOnly, identifyCaller(authService)));
+  app.use(
+    `${API_BASE_PATH}/events`,
+    createEventRouter(
+      eventController,
+      organizerOnly,
+      identifyCaller(authService),
+      authenticatedRateLimiter(sensitiveRateLimit),
+    ),
+  );
   app.use(`${API_BASE_PATH}/me/events`, createMyEventsRouter(eventController, organizerOnly));
 
   const authController = new AuthController(authService);
@@ -91,14 +111,22 @@ export function createApp({ prisma, jwtSecret, security, eventChangeNotifier }: 
       login: rateLimiter(authRateLimit, { skipSuccessfulRequests: true }),
       register: rateLimiter(authRateLimit),
     }));
-  app.use(`${API_BASE_PATH}/me`, createMeRouter(authController, authenticate));
+  app.use(
+    `${API_BASE_PATH}/me`,
+    createMeRouter(authController, authenticate, authenticatedRateLimiter(sensitiveRateLimit)),
+  );
 
   const registrationController = new RegistrationController(
     new RegistrationService(new PrismaRegistrationRepository(prisma)),
   );
   app.use(
     API_BASE_PATH,
-    createRegistrationRouter(registrationController, authenticate, organizerOnly),
+    createRegistrationRouter(
+      registrationController,
+      authenticate,
+      organizerOnly,
+      authenticatedRateLimiter(sensitiveRateLimit),
+    ),
   );
 
   app.use(notFoundHandler);

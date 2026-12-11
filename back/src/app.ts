@@ -8,6 +8,8 @@ import { notFoundHandler } from "./http/middlewares/not-found.js";
 import { requestId } from "./http/middlewares/request-id.js";
 import { apiSecurityHeaders, corsPolicy, docsSecurityHeaders, rateLimiter } from "./http/middlewares/security.js";
 import type { RateLimitOptions } from "./http/middlewares/security.js";
+import { ConsoleEventChangeNotifier } from "./modules/events/event-change.notifier.js";
+import type { EventChangeNotifier } from "./modules/events/event-change.notifier.js";
 import { EventController } from "./modules/events/event.controller.js";
 import { PrismaEventRepository } from "./modules/events/event.repository.js";
 import { createEventRouter, createMyEventsRouter } from "./modules/events/event.routes.js";
@@ -50,9 +52,10 @@ export interface AppDependencies {
   prisma: PrismaClient;
   jwtSecret: string;
   security?: Partial<SecurityOptions>;
+  eventChangeNotifier?: EventChangeNotifier;
 }
 
-export function createApp({ prisma, jwtSecret, security }: AppDependencies): Express {
+export function createApp({ prisma, jwtSecret, security, eventChangeNotifier }: AppDependencies): Express {
   const { corsOrigins, authRateLimit, trustProxy, exposeDocs } = { ...DEFAULT_SECURITY, ...security };
   const app = express();
   app.disable("x-powered-by");
@@ -73,7 +76,13 @@ export function createApp({ prisma, jwtSecret, security }: AppDependencies): Exp
   const authenticate = requireAuth(authService);
   const organizerOnly: OrganizerGuards = [authenticate, requireRole(UserRole.ORGANIZER)];
 
-  const eventController = new EventController(new EventService(new PrismaEventRepository(prisma)));
+  const eventController = new EventController(
+    new EventService(
+      new PrismaEventRepository(prisma),
+      undefined,
+      eventChangeNotifier ?? new ConsoleEventChangeNotifier(),
+    ),
+  );
   app.use(`${API_BASE_PATH}/events`, createEventRouter(eventController, organizerOnly, identifyCaller(authService)));
   app.use(`${API_BASE_PATH}/me/events`, createMyEventsRouter(eventController, organizerOnly));
 

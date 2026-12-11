@@ -12,6 +12,7 @@ import type {
   OrganizerEventsCriteria,
   PublishedEventsCriteria,
 } from "./event.model.js";
+import type { EventNotificationRecipient } from "./event-change.notifier.js";
 import { isUuid } from "../../lib/uuid.js";
 
 export interface EventRepository {
@@ -26,6 +27,7 @@ export interface EventRepository {
    */
   update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null>;
   changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails | null>;
+  findActiveNotificationRecipients(eventId: string): Promise<EventNotificationRecipient[]>;
 }
 
 const eventDetailsInclude = {
@@ -190,5 +192,27 @@ export class PrismaEventRepository implements EventRepository {
     }
     const record = await this.prisma.event.findUnique({ where: { id }, include: eventDetailsInclude });
     return record === null ? null : toEventDetails(record);
+  }
+
+  async findActiveNotificationRecipients(eventId: string): Promise<EventNotificationRecipient[]> {
+    if (!isUuid(eventId)) {
+      return [];
+    }
+    const records = await this.prisma.registration.findMany({
+      where: {
+        eventId,
+        status: { in: [RegistrationStatus.CONFIRMED, RegistrationStatus.WAITLISTED] },
+      },
+      include: {
+        user: { select: { id: true, displayName: true, email: true } },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    return records.map((record) => ({
+      userId: record.user.id,
+      displayName: record.user.displayName,
+      email: record.user.email,
+      status: record.status,
+    }));
   }
 }

@@ -24,6 +24,7 @@ import {
 } from "@/i18n/formatters";
 import type { EventRegistrant } from "@/mocks/organizerDemo";
 import styles from "./RegistrantsView.module.css";
+import { getApiErrorMessage } from "@/api/error-message";
 
 const STATUS_TONES: Record<EventStatus, BadgeTone> = {
   DRAFT: "neutral",
@@ -66,7 +67,7 @@ function mapLoadError(error: ApiError, t: TFunction) {
   return {
     variant: "technical" as const,
     title: t("errors.genericTitle"),
-    description: t(`errors.codes.${error.code}`, { defaultValue: t("errors.genericDescription") }),
+    description: getApiErrorMessage(error, t),
   };
 }
 

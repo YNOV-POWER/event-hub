@@ -78,6 +78,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     configureHttpClient({
       getToken: () => session?.token ?? null,
       onUnauthorized: () => {
+        // Un 401 sans session active (ex. INVALID_CREDENTIALS au login) n'est pas une expiration
+        if (!session) return;
         setSession(null);
         setSessionExpired(true);
       },

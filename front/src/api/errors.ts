@@ -109,7 +109,12 @@ export class ApiError extends Error {
     this.retryAfterSeconds = options.retryAfterSeconds;
   }
 
-  static fromHttpBody(status: number, body: unknown, headerRequestId?: string | null): ApiError {
+  static fromHttpBody(
+    status: number,
+    body: unknown,
+    headerRequestId?: string | null,
+    retryAfterSeconds?: number,
+  ): ApiError {
     if (isRecord(body)) {
       // 1. Format RFC 9457 (Back réel EventHub)
       if (typeof body["code"] === "string" || typeof body["title"] === "string") {
@@ -125,6 +130,7 @@ export class ApiError extends Error {
               ? body["requestId"]
               : (headerRequestId ?? undefined),
           errors: parseFieldErrors(body["errors"]),
+          retryAfterSeconds,
         });
       }
 
@@ -141,6 +147,7 @@ export class ApiError extends Error {
               ? err["requestId"]
               : (headerRequestId ?? undefined),
           errors: parseFieldErrors(err["details"]),
+          retryAfterSeconds,
         });
       }
     }
@@ -151,6 +158,7 @@ export class ApiError extends Error {
       title: `HTTP ${status}`,
       detail: "Unexpected error response.",
       requestId: headerRequestId ?? undefined,
+      retryAfterSeconds,
     });
   }
 

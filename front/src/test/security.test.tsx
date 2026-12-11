@@ -7,8 +7,16 @@ import { getApiErrorMessage } from "@/api/error-message";
 import { ApiError, parseRetryAfter } from "@/api/errors";
 import { configureHttpClient } from "@/api/http";
 import { AuthProvider, useAuth } from "@/auth/auth-context";
+import LoginPage from "@/app/login/page";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { buildContentSecurityPolicy, buildSecurityHeaders } from "@/security/headers";
+
+let currentSearch = "";
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/login",
+  useSearchParams: () => new URLSearchParams(currentSearch),
+}));
 
 const EVENT_ID = "00000000-0000-4000-8200-000000000001";
 const t = i18n.t.bind(i18n);
@@ -139,5 +147,73 @@ describe("En-têtes de sécurité du serveur Next.js", () => {
     expect(
       buildContentSecurityPolicy({ isDev: false, apiBaseUrl: "javascript:alert(1)" }),
     ).toContain("connect-src 'self';");
+  });
+});
+
+describe("Session expirée (401)", () => {
+  const wrapper = ({ children }: { children: ReactNode }) => <AuthProvider>{children}</AuthProvider>;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    configureHttpClient({ getToken: () => null, onUnauthorized: undefined });
+    currentSearch = "";
+  });
+
+  function mock401() {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ code: "UNAUTHENTICATED", title: "Unauthorized" }), {
+        status: 401,
+      }),
+    );
+  }
+
+  it("ne signale pas d'expiration sur un 401 sans session active", async () => {
+    mock401();
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(() => api.getEvent(EVENT_ID).catch(() => undefined));
+
+    expect(result.current.sessionExpired).toBe(false);
+  });
+
+  it("efface la session et signale l'expiration sur un 401 avec session active", async () => {
+    mock401();
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    act(() => result.current.signInDemo("PARTICIPANT"));
+
+    await act(() => api.getEvent(EVENT_ID).catch(() => undefined));
+
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(result.current.sessionExpired).toBe(true);
+  });
+
+  it("affiche le bandeau une seule fois puis le réinitialise", async () => {
+    mock401();
+    function Harness({ showLogin }: { showLogin: boolean }) {
+      const auth = useAuth();
+      return (
+        <>
+          <button type="button" onClick={() => auth.signInDemo("PARTICIPANT")}>
+            demo
+          </button>
+          <span data-testid="expired">{String(auth.sessionExpired)}</span>
+          {showLogin ? <LoginPage /> : null}
+        </>
+      );
+    }
+    const { rerender } = render(<Harness showLogin={false} />, { wrapper });
+    act(() => screen.getByText("demo").click());
+    await act(() => api.getEvent(EVENT_ID).catch(() => undefined));
+    expect(screen.getByTestId("expired")).toHaveTextContent("true");
+
+    rerender(<Harness showLogin />);
+    expect(await screen.findByText(t("login.sessionExpiredBanner"))).toBeInTheDocument();
+    expect(screen.getByTestId("expired")).toHaveTextContent("false");
+
+    rerender(<Harness showLogin={false} />);
+    currentSearch = "registered=1";
+    rerender(<Harness showLogin />);
+    expect(await screen.findByText(t("login.accountCreatedBanner"))).toBeInTheDocument();
+    expect(screen.queryByText(t("login.sessionExpiredBanner"))).not.toBeInTheDocument();
   });
 });

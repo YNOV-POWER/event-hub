@@ -21,6 +21,7 @@ import {
   useOrganizerEventFilters,
   type OrganizerStatusFilter,
 } from "@/hooks/useOrganizerEventFilters";
+import { getApiErrorMessage } from "@/api/error-message";
 
 function computeCountsFromItems(
   items: readonly EventItem[],
@@ -67,9 +68,7 @@ function buildPublishErrorBanner(
   }
   return {
     tone: "danger",
-    message: t(`errors.codes.${error.code}`, {
-      defaultValue: t("errors.genericDescription"),
-    }),
+    message: getApiErrorMessage(error, t),
   };
 }
 
@@ -201,9 +200,7 @@ export function MyEventsPage() {
         onError: (apiError) => {
           setFeedbackBanner({
             tone: "danger",
-            message: t(`errors.codes.${apiError.code}`, {
-              defaultValue: t("errors.genericDescription"),
-            }),
+            message: getApiErrorMessage(apiError, t),
           });
         },
         onSettled: () => {
@@ -215,9 +212,7 @@ export function MyEventsPage() {
   );
 
   const modalError = cancelMutation.error
-    ? t(`errors.codes.${cancelMutation.error.code}`, {
-        defaultValue: t("errors.genericDescription"),
-      })
+    ? getApiErrorMessage(cancelMutation.error, t)
     : null;
 
   const cancelModalDescription = pendingCancel

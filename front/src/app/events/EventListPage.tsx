@@ -13,6 +13,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { useEventFilters, type DatePreset } from "@/hooks/useEventFilters";
 import { useEvents } from "@/hooks/useEvents";
 import styles from "./EventListPage.module.css";
+import { getApiErrorMessage } from "@/api/error-message";
 
 function mapErrorDisplay(error: ApiError, t: TFunction) {
   if (error.status === 401) {
@@ -48,9 +49,7 @@ function mapErrorDisplay(error: ApiError, t: TFunction) {
   return {
     variant: "technical" as const,
     title: t("errors.genericTitle"),
-    description: t(`errors.codes.${error.code}`, {
-      defaultValue: t("errors.genericDescription"),
-    }),
+    description: getApiErrorMessage(error, t),
   };
 }
 

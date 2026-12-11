@@ -126,16 +126,12 @@ export async function http<TResponse>(
 
       if (!response.ok) {
         const errorBody = await safeParseJson(response);
-        const parsedError = ApiError.fromHttpBody(
+        const apiError = ApiError.fromHttpBody(
           response.status,
           errorBody,
           response.headers.get("X-Request-Id"),
+          parseRetryAfter(response.headers.get("Retry-After")),
         );
-        const retryAfterSeconds = parseRetryAfter(response.headers.get("Retry-After"));
-        const apiError =
-          retryAfterSeconds === undefined
-            ? parsedError
-            : new ApiError({ ...parsedError, retryAfterSeconds });
 
         if (attempt < maxRetries && response.status >= 500) {
           attempt += 1;

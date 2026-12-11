@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/auth/auth-context";
@@ -27,11 +27,18 @@ function LoginContent() {
   const pageLabelKey = PROTECTED_PAGE_LABELS.get(redirectPath);
   const demoRole = searchParams.get("mock") === "organizer" ? "ORGANIZER" : "PARTICIPANT";
 
+  // « Session expirée » ne vaut que pour cette visite de /login : on mémorise l'état
+  // à l'arrivée puis on le réinitialise pour qu'il ne masque pas les visites suivantes.
+  const [showSessionExpired] = useState(sessionExpired);
+  useEffect(() => {
+    clearSessionExpired();
+  }, [clearSessionExpired]);
+
   let notice = null;
-  if (sessionExpired) {
-    notice = <Alert tone="warning">{t("login.sessionExpiredBanner")}</Alert>;
-  } else if (searchParams.get("registered") === "1") {
+  if (searchParams.get("registered") === "1") {
     notice = <Alert tone="success">{t("login.accountCreatedBanner")}</Alert>;
+  } else if (showSessionExpired) {
+    notice = <Alert tone="warning">{t("login.sessionExpiredBanner")}</Alert>;
   } else if (next) {
     notice = (
       <Alert tone="info">
@@ -47,7 +54,6 @@ function LoginContent() {
       <LoginForm
         notice={notice}
         onSubmit={() => {
-          clearSessionExpired();
           signInDemo(demoRole);
           router.push(redirectPath);
         }}

@@ -22,6 +22,7 @@ import { SkeletonRow } from "@/components/ui/SkeletonRow";
 import type { OrganizerStatusFilter } from "@/hooks/useOrganizerEventFilters";
 import { formatOrganizerEventDate } from "@/i18n/formatters";
 import styles from "./MyEventsView.module.css";
+import { getApiErrorMessage } from "@/api/error-message";
 
 export interface OrganizerStatusCounts {
   readonly ALL: number;
@@ -118,9 +119,7 @@ function mapLoadError(error: ApiError, t: TFunction) {
   return {
     variant: "technical" as const,
     title: t("errors.genericTitle"),
-    description: t(`errors.codes.${error.code}`, {
-      defaultValue: t("errors.genericDescription"),
-    }),
+    description: getApiErrorMessage(error, t),
   };
 }
 

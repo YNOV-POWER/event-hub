@@ -8,6 +8,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonRow } from "@/components/ui/SkeletonRow";
 import { useOrganizerEvent } from "@/hooks/useOrganizerEvent";
 import { useSaveEvent } from "@/hooks/useSaveEvent";
+import { getApiErrorMessage } from "@/api/error-message";
 
 export function EventFormPage({ eventId }: { readonly eventId?: string }) {
   const { t } = useTranslation();
@@ -38,9 +39,7 @@ export function EventFormPage({ eventId }: { readonly eventId?: string }) {
         <ErrorState
           variant="technical"
           title={t("errors.genericTitle")}
-          description={t(`errors.codes.${eventQuery.error.code}`, {
-            defaultValue: t("errors.genericDescription"),
-          })}
+          description={getApiErrorMessage(eventQuery.error, t)}
           requestId={eventQuery.error.requestId}
           onRetry={() => void eventQuery.refetch()}
         />

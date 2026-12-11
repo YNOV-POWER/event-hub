@@ -37,4 +37,10 @@ describe("loadEnv security settings", () => {
     });
     expect(() => loadEnv({ ...BASE, SENSITIVE_RATE_LIMIT_MAX: "0" })).toThrow(/SENSITIVE_RATE_LIMIT_MAX/);
   });
+
+  it("defaults LOG_LEVEL to info and rejects unknown levels", () => {
+    expect(loadEnv(BASE).LOG_LEVEL).toBe("info");
+    expect(loadEnv({ ...BASE, LOG_LEVEL: "warn" }).LOG_LEVEL).toBe("warn");
+    expect(() => loadEnv({ ...BASE, LOG_LEVEL: "verbose" })).toThrow(/LOG_LEVEL/);
+  });
 });

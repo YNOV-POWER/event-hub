@@ -3,7 +3,13 @@ import type { Express } from "express";
 import swaggerUi from "swagger-ui-express";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { loadOpenApiDocument } from "./docs/openapi.js";
-import { errorHandler } from "./http/middlewares/error-handler.js";
+import { createErrorHandler } from "./http/middlewares/error-handler.js";
+import { createHttpLogger } from "./http/middlewares/http-logger.js";
+import {
+  MetricsRegistry,
+  PROMETHEUS_CONTENT_TYPE,
+  createMetricsMiddleware,
+} from "./http/middlewares/metrics.js";
 import { notFoundHandler } from "./http/middlewares/not-found.js";
 import { requestId } from "./http/middlewares/request-id.js";
 import {
@@ -14,6 +20,8 @@ import {
   rateLimiter,
 } from "./http/middlewares/security.js";
 import type { RateLimitOptions } from "./http/middlewares/security.js";
+import { createLogger } from "./lib/logger.js";
+import type { Logger } from "./lib/logger.js";
 import { ConsoleEventChangeNotifier } from "./modules/events/event-change.notifier.js";
 import type { EventChangeNotifier } from "./modules/events/event-change.notifier.js";
 import { EventController } from "./modules/events/event.controller.js";
@@ -66,23 +74,62 @@ export interface AppDependencies {
   jwtSecret: string;
   security?: Partial<SecurityOptions>;
   eventChangeNotifier?: EventChangeNotifier;
+  logger?: Logger;
+  metrics?: MetricsRegistry;
 }
 
-export function createApp({ prisma, jwtSecret, security, eventChangeNotifier }: AppDependencies): Express {
+export function createApp({
+  prisma,
+  jwtSecret,
+  security,
+  eventChangeNotifier,
+  logger,
+  metrics,
+}: AppDependencies): Express {
   const { corsOrigins, authRateLimit, sensitiveRateLimit, trustProxy, exposeDocs } = {
     ...DEFAULT_SECURITY,
     ...security,
   };
+  const appLogger =
+    logger ?? createLogger({ level: process.env["NODE_ENV"] === "test" ? "silent" : "info" });
+  const metricsRegistry = metrics ?? new MetricsRegistry();
+
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", trustProxy);
 
   app.use(requestId);
+  app.use(createHttpLogger(appLogger));
+  app.use(createMetricsMiddleware(metricsRegistry));
   app.use(apiSecurityHeaders);
   if (corsOrigins.length > 0) {
     app.use(corsPolicy(corsOrigins));
   }
   app.use(express.json({ limit: JSON_BODY_LIMIT }));
+
+  /** Operational healthcheck (US30 / SCRUM-75): verifies process liveness and PostgreSQL connectivity. */
+  app.get("/health", async (_req, res) => {
+    const uptimeSeconds = Math.floor(process.uptime());
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.status(200).json({ status: "ok", db: "up", uptimeSeconds });
+    } catch (error) {
+      appLogger.error("health.db_unreachable", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+      res.status(503).json({ status: "error", db: "down", uptimeSeconds });
+    }
+  });
+
+  /** Prometheus text metrics endpoint (US30 / SCRUM-75). */
+  app.get("/metrics", (_req, res) => {
+    res
+      .status(200)
+      .setHeader("Content-Type", PROMETHEUS_CONTENT_TYPE)
+      .setHeader("Cache-Control", "no-store")
+      .send(metricsRegistry.renderPrometheus());
+  });
 
   if (exposeDocs) {
     app.use("/docs", docsSecurityHeaders, swaggerUi.serve, swaggerUi.setup(loadOpenApiDocument()));
@@ -96,7 +143,7 @@ export function createApp({ prisma, jwtSecret, security, eventChangeNotifier }: 
     new EventService(
       new PrismaEventRepository(prisma),
       undefined,
-      eventChangeNotifier ?? new ConsoleEventChangeNotifier(),
+      eventChangeNotifier ?? new ConsoleEventChangeNotifier(appLogger),
     ),
   );
   app.use(
@@ -135,7 +182,7 @@ export function createApp({ prisma, jwtSecret, security, eventChangeNotifier }: 
   );
 
   app.use(notFoundHandler);
-  app.use(errorHandler);
+  app.use(createErrorHandler(appLogger));
 
   return app;
 }

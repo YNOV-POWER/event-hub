@@ -47,6 +47,20 @@ Sur l'hôte (après `npm ci` et `npm run prisma:generate`) : `npm run typecheck`
 
 > Les dépendances (`bcrypt`, `jose`, `zod`…) doivent être déclarées dans `package.json` et installées au build de l'image. Ne pas les installer avec `docker exec ... npm i` : elles seraient perdues à la prochaine reconstruction. Ajouter une dépendance depuis `back/` sur l'hôte, puis `docker compose up -d --build back`.
 
+## Tests
+
+Vitest, contre un vrai PostgreSQL migré (`DATABASE_URL`, par défaut `postgresql://eventhub:eventhub@localhost:5432/eventhub`, celui de `docker compose`). `npm test` lance les trois niveaux, `npm run test:e2e` les e2e seuls. Les fichiers s'exécutent l'un après l'autre (`fileParallelism: false`).
+
+| Niveau | Fichiers | Ce qui est testé |
+|---|---|---|
+| Unitaire | `test/*.service.test.ts`, `test/env.test.ts` | Règles métier des services avec un faux dépôt en mémoire, parseurs de requête, configuration |
+| Intégration | `test/*.integration.test.ts` | Chaque route via `createApp` sur un port éphémère, base réelle. Jetons signés par le test (`test/support/http.ts`), données insérées avec Prisma |
+| E2E | `test/e2e/*.e2e.test.ts` | Le processus `src/server.ts` lancé comme `npm run dev` (tsx), configuré par ses seules variables d'environnement, piloté uniquement en HTTP : inscription et connexion réelles (bcrypt, JWT émis par l'API), parcours organisateur/participant complets, démarrage refusé sur configuration invalide, arrêt propre sur `SIGTERM` |
+
+Isolation : chaque fichier crée ses propres lignes, sous des UUID d'un espace réservé (`namespacedId` dans `test/support/fixtures.ts`, espaces déjà pris listés dans ce fichier) ou sous un domaine email dédié, et les supprime avant et après son exécution. Les données du seed ne sont jamais modifiées. Les tests du catalogue utilisent des événements en janvier 2091 pour ne voir que les leurs.
+
+Seul l'organisateur des e2e est inséré en base : aucune route ne crée de compte `ORGANIZER`.
+
 ## Architecture
 
 ```

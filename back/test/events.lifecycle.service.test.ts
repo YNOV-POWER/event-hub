@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { EventCategory, EventStatus } from "../generated/prisma/enums.js";
+import { describe, expect, it, vi } from "vitest";
+import { EventCategory, EventStatus, RegistrationStatus } from "../generated/prisma/enums.js";
 import { loadOpenApiDocument } from "../src/docs/openapi.js";
 import {
   ForbiddenError,
@@ -7,6 +7,8 @@ import {
   NotFoundError,
   ValidationError,
 } from "../src/errors/app-error.js";
+import { ConsoleEventChangeNotifier } from "../src/modules/events/event-change.notifier.js";
+import type { EventChangeNotice, EventNotificationRecipient } from "../src/modules/events/event-change.notifier.js";
 import type { EventChanges, EventDetails, EventPage, NewEventData } from "../src/modules/events/event.model.js";
 import type { EventRepository } from "../src/modules/events/event.repository.js";
 import { EventService } from "../src/modules/events/event.service.js";
@@ -29,6 +31,7 @@ function buildEvent(id: string, overrides: Partial<EventDetails> = {}): EventDet
     endsAt: new Date(startsAt.getTime() + 3 * 3_600_000),
     capacity: 30,
     confirmedCount: 0,
+    waitlistCount: 0,
     status: EventStatus.DRAFT,
     organizer: { id: ORGANIZER_ID, displayName: "Grace" },
     createdAt: NOW,
@@ -39,6 +42,7 @@ function buildEvent(id: string, overrides: Partial<EventDetails> = {}): EventDet
 
 class InMemoryEventRepository implements EventRepository {
   readonly events = new Map<string, EventDetails>();
+  readonly recipients = new Map<string, EventNotificationRecipient[]>();
   writes = 0;
 
   constructor(events: readonly EventDetails[]) {
@@ -55,6 +59,17 @@ class InMemoryEventRepository implements EventRepository {
     return Promise.reject(new Error("Not used by these tests."));
   }
 
+  findDashboardEvents(organizerId: string, now: Date): Promise<EventDetails[]> {
+    return Promise.resolve(
+      [...this.events.values()].filter(
+        (event) =>
+          event.organizer.id === organizerId &&
+          (event.status === EventStatus.DRAFT ||
+            (event.status === EventStatus.PUBLISHED && event.endsAt >= now)),
+      ),
+    );
+  }
+
   findById(id: string): Promise<EventDetails | null> {
     return Promise.resolve(this.events.get(id) ?? null);
   }
@@ -68,9 +83,16 @@ class InMemoryEventRepository implements EventRepository {
     if (current === undefined) {
       return Promise.resolve(null);
     }
-    const updated = { ...current, ...decide(current) };
+    const definedChanges = Object.fromEntries(
+      Object.entries(decide(current)).filter(([, value]) => value !== undefined),
+    );
+    const updated = { ...current, ...definedChanges };
     this.events.set(id, updated);
     return Promise.resolve(updated);
+  }
+
+  findActiveNotificationRecipients(eventId: string): Promise<EventNotificationRecipient[]> {
+    return Promise.resolve(this.recipients.get(eventId) ?? []);
   }
 
   changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails | null> {
@@ -99,8 +121,14 @@ class InMemoryEventRepository implements EventRepository {
 
 function setup(events: readonly EventDetails[]) {
   const repository = new InMemoryEventRepository(events);
-  const service = new EventService(repository, () => NOW);
-  return { repository, service };
+  const notices: EventChangeNotice[] = [];
+  const notifier = {
+    notifyEventChanged(notice: EventChangeNotice) {
+      notices.push(notice);
+    },
+  };
+  const service = new EventService(repository, () => NOW, notifier);
+  return { repository, notices, service };
 }
 
 describe("EventService.publish (E6, US06)", () => {
@@ -209,11 +237,156 @@ describe("EventService.cancel (E7, US08)", () => {
   });
 });
 
+describe("Notification de changement de date ou de lieu (US18 / SCRUM-54)", () => {
+  const recipient: EventNotificationRecipient = {
+    userId: "00000000-0000-4000-8100-000000000003",
+    displayName: "Ada",
+    email: "ada@example.com",
+    status: RegistrationStatus.CONFIRMED,
+  };
+
+  it("déclenche le hook de notification quand le lieu ou les dates d'un événement publié changent", async () => {
+    const { repository, notices, service } = setup([
+      buildEvent("pub", { status: EventStatus.PUBLISHED, confirmedCount: 1 }),
+    ]);
+    repository.recipients.set("pub", [recipient]);
+
+    const newStart = new Date("2026-12-22T18:00:00.000Z");
+    const newEnd = new Date("2026-12-22T21:00:00.000Z");
+
+    await service.update("pub", ORGANIZER_ID, {
+      location: "Salle Bellecour, Lyon",
+      startsAt: newStart,
+      endsAt: newEnd,
+    });
+
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      eventId: "pub",
+      eventTitle: "TypeScript Workshop",
+      changedAt: NOW,
+      changes: {
+        location: { previous: "Hub Central, Lyon", current: "Salle Bellecour, Lyon" },
+        startsAt: { previous: FUTURE, current: newStart },
+        endsAt: { previous: new Date(FUTURE.getTime() + 3 * 3_600_000), current: newEnd },
+      },
+      recipients: [recipient],
+    });
+  });
+
+  it("ne notifie pas pour un brouillon, un changement hors date/lieu, une valeur identique ou sans inscrit", async () => {
+    const { repository, notices, service } = setup([
+      buildEvent("pub", { status: EventStatus.PUBLISHED, confirmedCount: 1 }),
+      buildEvent("draft", { status: EventStatus.DRAFT }),
+      buildEvent("empty", { status: EventStatus.PUBLISHED, confirmedCount: 0 }),
+    ]);
+    repository.recipients.set("pub", [recipient]);
+    repository.recipients.set("draft", [recipient]);
+
+    await service.update("pub", ORGANIZER_ID, { title: "Nouveau titre", capacity: 40 });
+    await service.update("pub", ORGANIZER_ID, { location: "Hub Central, Lyon" });
+    await service.update("draft", ORGANIZER_ID, { location: "Autre salle" });
+    await service.update("empty", ORGANIZER_ID, { location: "Autre salle" });
+
+    expect(notices).toHaveLength(0);
+  });
+
+  it("journalise un JSON structuré sans fuite d'email avec ConsoleEventChangeNotifier", () => {
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      const notifier = new ConsoleEventChangeNotifier();
+      notifier.notifyEventChanged({
+        eventId: "pub",
+        eventTitle: "TypeScript Workshop",
+        changedAt: NOW,
+        changes: { location: { previous: "A", current: "B" } },
+        recipients: [recipient],
+      });
+
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      const logged = String(infoSpy.mock.calls[0]?.[0]);
+      expect(logged).toContain("event.schedule_or_location_changed");
+      expect(logged).toContain(recipient.userId);
+      expect(logged).not.toContain(recipient.email);
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+});
+
+describe("EventService.getOrganizerDashboard (US27 / SCRUM-70)", () => {
+  it("calcule les métriques agrégées, limite upcomingEvents à 4 et identifie les alertes", async () => {
+    const dec10 = new Date("2026-12-10T18:00:00.000Z");
+    const dec15 = new Date("2026-12-15T18:00:00.000Z");
+    const jan05 = new Date("2027-01-05T18:00:00.000Z");
+    const jan12 = new Date("2027-01-12T18:00:00.000Z");
+    const jan20 = new Date("2027-01-20T18:00:00.000Z");
+    const otherOrganizer = { id: OTHER_ORGANIZER_ID, displayName: "Alan" };
+
+    const { service } = setup([
+      buildEvent("e1", { status: EventStatus.PUBLISHED, startsAt: dec10, capacity: 10, confirmedCount: 10, waitlistCount: 3 }),
+      buildEvent("e2", { status: EventStatus.PUBLISHED, startsAt: dec15, capacity: 20, confirmedCount: 16, waitlistCount: 1 }),
+      buildEvent("e3", { status: EventStatus.PUBLISHED, startsAt: jan05, capacity: 50, confirmedCount: 10, waitlistCount: 0 }),
+      buildEvent("e4", { status: EventStatus.PUBLISHED, startsAt: jan12, capacity: 10, confirmedCount: 2, waitlistCount: 0 }),
+      buildEvent("e5", { status: EventStatus.PUBLISHED, startsAt: jan20, capacity: 10, confirmedCount: 2, waitlistCount: 0 }),
+      buildEvent("draft-1", { status: EventStatus.DRAFT, startsAt: dec15 }),
+      buildEvent("past-pub", { status: EventStatus.PUBLISHED, startsAt: PAST, endsAt: new Date(PAST.getTime() + 3_600_000) }),
+      buildEvent("cancelled", { status: EventStatus.CANCELLED, startsAt: dec10 }),
+      buildEvent("other-pub", { status: EventStatus.PUBLISHED, startsAt: dec10, organizer: otherOrganizer, waitlistCount: 9 }),
+    ]);
+
+    const dashboard = await service.getOrganizerDashboard(ORGANIZER_ID);
+
+    expect(dashboard.metrics).toEqual({
+      upcomingPublishedCount: 5,
+      upcomingThisMonthCount: 2,
+      draftsCount: 1,
+      totalConfirmedCount: 40,
+      totalCapacity: 100,
+      averageFillPercent: 40,
+      totalWaitlistCount: 4,
+      waitlistEventsCount: 2,
+    });
+    expect(dashboard.upcomingEvents.map((e) => e.id)).toEqual(["e1", "e2", "e3", "e4"]);
+    expect(dashboard.drafts.map((e) => e.id)).toEqual(["draft-1"]);
+    expect(dashboard.highlights.almostFullEvent?.id).toBe("e1");
+    expect(dashboard.highlights.topWaitlistedEvent?.id).toBe("e1");
+  });
+
+  it("renvoie des compteurs à zéro et averageFillPercent=null pour un organisateur sans événement", async () => {
+    const { service } = setup([]);
+
+    const dashboard = await service.getOrganizerDashboard(ORGANIZER_ID);
+
+    expect(dashboard).toEqual({
+      metrics: {
+        upcomingPublishedCount: 0,
+        upcomingThisMonthCount: 0,
+        draftsCount: 0,
+        totalConfirmedCount: 0,
+        totalCapacity: 0,
+        averageFillPercent: null,
+        totalWaitlistCount: 0,
+        waitlistEventsCount: 0,
+      },
+      upcomingEvents: [],
+      drafts: [],
+      highlights: {
+        almostFullEvent: null,
+        topWaitlistedEvent: null,
+      },
+    });
+  });
+});
+
 describe("Documentation OpenAPI", () => {
-  it("décrit la publication et l'annulation", () => {
-    const doc = loadOpenApiDocument() as { paths?: Record<string, { post?: { operationId?: string } }> };
+  it("décrit la publication, l'annulation et le tableau de bord organisateur", () => {
+    const doc = loadOpenApiDocument() as {
+      paths?: Record<string, { post?: { operationId?: string }; get?: { operationId?: string } }>;
+    };
 
     expect(doc.paths?.["/events/{id}/publish"]?.post?.operationId).toBe("publishEvent");
     expect(doc.paths?.["/events/{id}/cancel"]?.post?.operationId).toBe("cancelEvent");
+    expect(doc.paths?.["/me/dashboard"]?.get?.operationId).toBe("getOrganizerDashboard");
   });
 });

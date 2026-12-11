@@ -5,7 +5,7 @@ export interface OrganizerSummary {
   displayName: string;
 }
 
-/** An event as read by the application, with its computed `confirmedCount`. */
+/** An event as read by the application, with its computed `confirmedCount` and `waitlistCount`. */
 export interface EventDetails {
   id: string;
   title: string;
@@ -16,6 +16,7 @@ export interface EventDetails {
   endsAt: Date;
   capacity: number;
   confirmedCount: number;
+  waitlistCount: number;
   status: EventStatus;
   organizer: OrganizerSummary;
   createdAt: Date;
@@ -69,4 +70,27 @@ export interface OrganizerEventsCriteria {
   sort: EventSort;
   offset: number;
   limit: number;
+}
+
+export interface OrganizerDashboardMetrics {
+  upcomingPublishedCount: number;
+  upcomingThisMonthCount: number;
+  draftsCount: number;
+  totalConfirmedCount: number;
+  totalCapacity: number;
+  averageFillPercent: number | null;
+  totalWaitlistCount: number;
+  waitlistEventsCount: number;
+}
+
+export interface OrganizerDashboardHighlights {
+  almostFullEvent: EventDetails | null;
+  topWaitlistedEvent: EventDetails | null;
+}
+
+export interface OrganizerDashboard {
+  metrics: OrganizerDashboardMetrics;
+  upcomingEvents: EventDetails[];
+  drafts: EventDetails[];
+  highlights: OrganizerDashboardHighlights;
 }

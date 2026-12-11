@@ -26,4 +26,10 @@ export class AuthController {
         const user = await this.authService.getCurrentUser(getAuthUser(res).id);
         res.status(200).json({ data: user });
     };
+
+    /** US22 — `POST /me/organizer-role` (SCRUM-61). Mounted behind `requireAuth`. */
+    grantOrganizerRole = async (_req: Request, res: Response): Promise<void> => {
+        const session = await this.authService.grantOrganizerRole(getAuthUser(res).id);
+        res.status(200).json({ data: session });
+    };
 }

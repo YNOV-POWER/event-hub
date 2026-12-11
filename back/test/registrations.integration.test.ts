@@ -339,7 +339,7 @@ describe("Registrations API & Concurrency Guarantee (PostgreSQL integration)", (
     expect(past.body.code).toBe("REGISTRATION_CLOSED");
   });
 
-  it("registers (201), rejects duplicate (409), decrements/frees seats and cancels idempotently (204)", async () => {
+  it("registers (201), enqueues overflow in waitlist (US20), rejects duplicate (409) and cancels idempotently (204)", async () => {
     const aliceToken = await signToken(aliceId);
     const bobToken = await signToken(bobId);
     const thirdToken = await signToken(concurrentUserIds[0]!);
@@ -366,17 +366,33 @@ describe("Registrations API & Concurrency Guarantee (PostgreSQL integration)", (
     });
     expect(second.status).toBe(201);
 
-    // Capacity is 2 -> 3rd user gets 409 EVENT_FULL
-    const full = await requestJson<ProblemBody>(`/events/${openEventId}/registrations`, {
+    // Capacity is 2 -> 3rd user is enqueued on the waiting list at position 1 (US20)
+    const waitlisted = await requestJson<RegistrationBody>(`/events/${openEventId}/registrations`, {
       method: "POST",
       token: thirdToken,
     });
-    expect(full.status).toBe(409);
-    expect(full.body.code).toBe("EVENT_FULL");
+    expect(waitlisted.status).toBe(201);
+    expect(waitlisted.body.data.status).toBe(RegistrationStatus.WAITLISTED);
+    expect(waitlisted.body.data.position).toBe(1);
+
+    // Already waitlisted user still gets 409 ALREADY_REGISTERED
+    const duplicateWaitlist = await requestJson<ProblemBody>(`/events/${openEventId}/registrations`, {
+      method: "POST",
+      token: thirdToken,
+    });
+    expect(duplicateWaitlist.status).toBe(409);
+    expect(duplicateWaitlist.body.code).toBe("ALREADY_REGISTERED");
 
     const detailFull = await requestJson<EventDetailBody>(`/events/${openEventId}`);
     expect(detailFull.body.data.confirmedCount).toBe(2);
     expect(detailFull.body.data.remainingSeats).toBe(0);
+
+    // Clear 3rd user from waitlist before testing plain seat release + re-registration
+    const cancelWaitlisted = await requestJson<undefined>(`/events/${openEventId}/registrations/me`, {
+      method: "DELETE",
+      token: thirdToken,
+    });
+    expect(cancelWaitlisted.status).toBe(204);
 
     // Bob cancels -> 204, seat is freed, repeating DELETE is still 204 and confirmedCount stays >= 0
     const cancelFirst = await requestJson<undefined>(`/events/${openEventId}/registrations/me`, {
@@ -404,7 +420,7 @@ describe("Registrations API & Concurrency Guarantee (PostgreSQL integration)", (
     expect(reRegister.body.data.status).toBe(RegistrationStatus.CONFIRMED);
   });
 
-  it("guarantees the last seat under 60 parallel requests (1x 201, 59x 409 EVENT_FULL)", async () => {
+  it("guarantees the last seat under 60 parallel requests (1x CONFIRMED, 59x WAITLISTED with contiguous FIFO positions 1..59)", async () => {
     const prefillUsers = [aliceId, bobId];
     await prisma.event.update({
       where: { id: lastSeatEventId },
@@ -432,21 +448,32 @@ describe("Registrations API & Concurrency Guarantee (PostgreSQL integration)", (
       ),
     );
 
-    const successes = responses.filter((r) => r.status === 201);
-    const fullRejections = responses.filter(
-      (r) => r.status === 409 && "code" in r.body && r.body.code === "EVENT_FULL",
-    );
+    const created = responses.filter((r): r is ApiJsonResult<RegistrationBody> => r.status === 201);
+    const confirmed = created.filter((r) => r.body.data.status === RegistrationStatus.CONFIRMED);
+    const waitlisted = created.filter((r) => r.body.data.status === RegistrationStatus.WAITLISTED);
 
     expect(responses).toHaveLength(CONCURRENT_COUNT);
-    expect(successes).toHaveLength(1);
-    expect(fullRejections).toHaveLength(CONCURRENT_COUNT - 1);
+    expect(created).toHaveLength(CONCURRENT_COUNT);
+    expect(confirmed).toHaveLength(1);
+    expect(confirmed[0]!.body.data.position).toBeNull();
+    expect(waitlisted).toHaveLength(CONCURRENT_COUNT - 1);
+
+    const sortedPositions = waitlisted
+      .map((r) => r.body.data.position)
+      .sort((a, b) => (a ?? 0) - (b ?? 0));
+    const expectedPositions = Array.from({ length: CONCURRENT_COUNT - 1 }, (_, i) => i + 1);
+    expect(sortedPositions).toEqual(expectedPositions);
 
     const dbConfirmedCount = await prisma.registration.count({
       where: { eventId: lastSeatEventId, status: RegistrationStatus.CONFIRMED },
     });
+    const dbWaitlistedCount = await prisma.registration.count({
+      where: { eventId: lastSeatEventId, status: RegistrationStatus.WAITLISTED },
+    });
     const eventRow = await prisma.event.findUniqueOrThrow({ where: { id: lastSeatEventId } });
     expect(dbConfirmedCount).toBe(3);
     expect(dbConfirmedCount).toBeLessThanOrEqual(eventRow.capacity);
+    expect(dbWaitlistedCount).toBe(CONCURRENT_COUNT - 1);
   });
 
   it("prevents duplicate rows when the same user fires 20 parallel requests", async () => {
@@ -474,6 +501,73 @@ describe("Registrations API & Concurrency Guarantee (PostgreSQL integration)", (
       where: { eventId: sameUserBurstEventId, userId: aliceId },
     });
     expect(rowsInDb).toBe(1);
+  });
+
+  it("auto-promotes the first waitlisted user in FIFO order on cancellation and exposes promotedAt (US21)", async () => {
+    // At this point `openEventId` (capacity 2) has Alice and Bob CONFIRMED.
+    const bobToken = await signToken(bobId);
+    const wait1UserId = concurrentUserIds[1]!;
+    const wait2UserId = concurrentUserIds[2]!;
+    const wait3UserId = concurrentUserIds[3]!;
+    const wait1Token = await signToken(wait1UserId);
+    const wait2Token = await signToken(wait2UserId);
+    const wait3Token = await signToken(wait3UserId);
+
+    const w1 = await requestJson<RegistrationBody>(`/events/${openEventId}/registrations`, {
+      method: "POST",
+      token: wait1Token,
+    });
+    const w2 = await requestJson<RegistrationBody>(`/events/${openEventId}/registrations`, {
+      method: "POST",
+      token: wait2Token,
+    });
+    const w3 = await requestJson<RegistrationBody>(`/events/${openEventId}/registrations`, {
+      method: "POST",
+      token: wait3Token,
+    });
+    expect(w1.body.data).toMatchObject({ status: RegistrationStatus.WAITLISTED, position: 1 });
+    expect(w2.body.data).toMatchObject({ status: RegistrationStatus.WAITLISTED, position: 2 });
+    expect(w3.body.data).toMatchObject({ status: RegistrationStatus.WAITLISTED, position: 3 });
+
+    // Waitlisted #2 cancels -> #3 shifts from 3 to 2, #1 stays at 1
+    const cancelW2 = await requestJson<undefined>(`/events/${openEventId}/registrations/me`, {
+      method: "DELETE",
+      token: wait2Token,
+    });
+    expect(cancelW2.status).toBe(204);
+
+    const w3RowAfterW2Cancel = await prisma.registration.findUniqueOrThrow({
+      where: { eventId_userId: { eventId: openEventId, userId: wait3UserId } },
+    });
+    expect(w3RowAfterW2Cancel.position).toBe(2);
+
+    // Bob (CONFIRMED) cancels -> wait1 (#1) is automatically promoted to CONFIRMED with promotedAt set,
+    // wait3 shifts from 2 to 1, and confirmedCount remains 2.
+    const cancelBob = await requestJson<undefined>(`/events/${openEventId}/registrations/me`, {
+      method: "DELETE",
+      token: bobToken,
+    });
+    expect(cancelBob.status).toBe(204);
+
+    const wait1Mine = await requestJson<MyRegistrationsBody>("/me/registrations", {
+      token: wait1Token,
+    });
+    expect(wait1Mine.status).toBe(200);
+    const promotedItem = wait1Mine.body.data.find((item) => item.eventId === openEventId);
+    expect(promotedItem).toBeDefined();
+    expect(promotedItem?.status).toBe(RegistrationStatus.CONFIRMED);
+    expect(promotedItem?.position).toBeNull();
+    expect(promotedItem?.promotedAt).not.toBeNull();
+
+    const w3RowAfterPromotion = await prisma.registration.findUniqueOrThrow({
+      where: { eventId_userId: { eventId: openEventId, userId: wait3UserId } },
+    });
+    expect(w3RowAfterPromotion.status).toBe(RegistrationStatus.WAITLISTED);
+    expect(w3RowAfterPromotion.position).toBe(1);
+
+    const detail = await requestJson<EventDetailBody>(`/events/${openEventId}`);
+    expect(detail.body.data.confirmedCount).toBe(2);
+    expect(detail.body.data.remainingSeats).toBe(0);
   });
 
   it("returns upcoming and past registrations for the connected user only, with pagination and filters", async () => {

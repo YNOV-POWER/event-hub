@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EventCategory, EventStatus, RegistrationStatus, UserRole } from "../generated/prisma/enums.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { createApp } from "../src/app.js";
+import type { EventChangeNotice } from "../src/modules/events/event-change.notifier.js";
 import { createPrismaClient } from "../src/lib/prisma.js";
 
 const DATABASE_URL =
@@ -52,6 +53,7 @@ describe("Publication et annulation d'un événement (E6, E7, PostgreSQL)", () =
   let organizerToken = "";
   let otherOrganizerToken = "";
   let participantToken = "";
+  const changeNotices: EventChangeNotice[] = [];
 
   const organizerId = testId(1, 1);
   const otherOrganizerId = testId(1, 2);
@@ -154,7 +156,17 @@ describe("Publication et annulation d'un événement (E6, E7, PostgreSQL)", () =
     otherOrganizerToken = await signToken(otherOrganizerId, UserRole.ORGANIZER);
     participantToken = await signToken(aliceId, UserRole.PARTICIPANT);
 
-    server = createServer(createApp({ prisma, jwtSecret: TEST_JWT_SECRET }));
+    server = createServer(
+      createApp({
+        prisma,
+        jwtSecret: TEST_JWT_SECRET,
+        eventChangeNotifier: {
+          notifyEventChanged(notice) {
+            changeNotices.push(notice);
+          },
+        },
+      }),
+    );
     await new Promise<void>((resolve) => {
       server.listen(0, "127.0.0.1", () => resolve());
     });
@@ -207,6 +219,28 @@ describe("Publication et annulation d'un événement (E6, E7, PostgreSQL)", () =
     const result = await post<ProblemBody>(`/events/${cancelledId}/publish`, organizerToken);
 
     expect([result.status, result.body.code]).toEqual([409, "INVALID_STATE_TRANSITION"]);
+  });
+
+  it("notifie les inscrits actifs (CONFIRMED et WAITLISTED) quand le lieu d'un événement publié change (US18)", async () => {
+    changeNotices.length = 0;
+
+    const patchRes = await fetch(`${baseUrl}/events/${publishedWithRegistrationsId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${organizerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ location: "Nouveau Campus, Lyon 7e" }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(changeNotices).toHaveLength(1);
+    expect(changeNotices[0]).toMatchObject({
+      eventId: publishedWithRegistrationsId,
+      changes: {
+        location: { previous: "Lyon", current: "Nouveau Campus, Lyon 7e" },
+      },
+    });
+    expect(changeNotices[0]?.recipients.map((r) => r.userId).sort()).toEqual([aliceId, bobId].sort());
   });
 
   it("annule l'événement et toutes ses inscriptions dans la même transaction (R7)", async () => {

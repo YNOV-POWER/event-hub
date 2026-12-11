@@ -28,6 +28,8 @@ const envSchema = z.object({
   CORS_ORIGIN: originListSchema,
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(15 * 60 * 1000),
+  SENSITIVE_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+  SENSITIVE_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60 * 1000),
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 });
 

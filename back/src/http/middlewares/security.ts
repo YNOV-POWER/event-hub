@@ -1,8 +1,9 @@
 import cors from "cors";
 import type { RequestHandler } from "express";
-import { rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { TooManyRequestsError } from "../../errors/app-error.js";
+import { findAuthUser } from "../../modules/auth/auth.middleware.js";
 import { REQUEST_ID_HEADER } from "./request-id.js";
 
 /**
@@ -61,6 +62,30 @@ export function rateLimiter(
     skipSuccessfulRequests,
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    handler: (_req, _res, next) => {
+      next(new TooManyRequestsError());
+    },
+  });
+}
+
+/**
+ * Per-authenticated-user limiter for sensitive mutation routes (registrations, role upgrade, event mutations — US24).
+ * Must be mounted after `requireAuth`. Keying by `userId` avoids false positives across users sharing a NAT/campus IP
+ * while blocking a single user flooding sensitive mutations with `429 TOO_MANY_REQUESTS` + `Retry-After`.
+ */
+export function authenticatedRateLimiter({ limit, windowMs }: RateLimitOptions): RequestHandler {
+  return rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    keyGenerator: (req, res) => {
+      const authUser = findAuthUser(res);
+      if (authUser !== null) {
+        return `user:${authUser.id}`;
+      }
+      return ipKeyGenerator(req.ip ?? "unknown");
+    },
     handler: (_req, _res, next) => {
       next(new TooManyRequestsError());
     },

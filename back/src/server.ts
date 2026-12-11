@@ -11,6 +11,10 @@ const app = createApp({
   security: {
     corsOrigins: env.CORS_ORIGIN,
     authRateLimit: { limit: env.AUTH_RATE_LIMIT_MAX, windowMs: env.AUTH_RATE_LIMIT_WINDOW_MS },
+    sensitiveRateLimit: {
+      limit: env.SENSITIVE_RATE_LIMIT_MAX,
+      windowMs: env.SENSITIVE_RATE_LIMIT_WINDOW_MS,
+    },
     trustProxy: env.TRUST_PROXY,
     exposeDocs,
   },

@@ -12,11 +12,13 @@ import type {
   OrganizerEventsCriteria,
   PublishedEventsCriteria,
 } from "./event.model.js";
+import type { EventNotificationRecipient } from "./event-change.notifier.js";
 import { isUuid } from "../../lib/uuid.js";
 
 export interface EventRepository {
   findPublished(criteria: PublishedEventsCriteria): Promise<EventPage>;
   findByOrganizer(criteria: OrganizerEventsCriteria): Promise<EventPage>;
+  findDashboardEvents(organizerId: string, now: Date): Promise<EventDetails[]>;
   findById(id: string): Promise<EventDetails | null>;
   create(data: NewEventData): Promise<EventDetails>;
   /**
@@ -26,6 +28,7 @@ export interface EventRepository {
    */
   update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null>;
   changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails | null>;
+  findActiveNotificationRecipients(eventId: string): Promise<EventNotificationRecipient[]>;
 }
 
 const eventDetailsInclude = {
@@ -48,7 +51,7 @@ function orderBy(sort: EventSort): Prisma.EventOrderByWithRelationInput[] {
   return [ORDER_BY[sort.field](sort.direction), { id: "asc" }];
 }
 
-function toEventDetails(record: EventDetailsRecord): EventDetails {
+function toEventDetails(record: EventDetailsRecord, waitlistCount = 0): EventDetails {
   return {
     id: record.id,
     title: record.title,
@@ -59,11 +62,36 @@ function toEventDetails(record: EventDetailsRecord): EventDetails {
     endsAt: record.endsAt,
     capacity: record.capacity,
     confirmedCount: record._count.registrations,
+    waitlistCount,
     status: record.status,
     organizer: record.organizer,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
+}
+
+type RegistrationReader = Pick<PrismaClient, "registration">;
+
+async function loadWaitlistCounts(
+  client: RegistrationReader,
+  eventIds: readonly string[],
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (eventIds.length === 0) {
+    return counts;
+  }
+  const rows = await client.registration.groupBy({
+    by: ["eventId"],
+    where: {
+      eventId: { in: [...eventIds] },
+      status: RegistrationStatus.WAITLISTED,
+    },
+    _count: { _all: true },
+  });
+  for (const row of rows) {
+    counts.set(row.eventId, row._count._all);
+  }
+  return counts;
 }
 
 function buildPublishedWhere(criteria: PublishedEventsCriteria): Prisma.EventWhereInput {
@@ -98,7 +126,14 @@ export class PrismaEventRepository implements EventRepository {
         take: criteria.limit,
       }),
     ]);
-    return { items: records.map(toEventDetails), total };
+    const waitlistCounts = await loadWaitlistCounts(
+      this.prisma,
+      records.map((r) => r.id),
+    );
+    return {
+      items: records.map((record) => toEventDetails(record, waitlistCounts.get(record.id) ?? 0)),
+      total,
+    };
   }
 
   /** Every event of the organizer, past ones included, optionally restricted to some statuses (E3). */
@@ -117,7 +152,39 @@ export class PrismaEventRepository implements EventRepository {
         take: criteria.limit,
       }),
     ]);
-    return { items: records.map(toEventDetails), total };
+    const waitlistCounts = await loadWaitlistCounts(
+      this.prisma,
+      records.map((r) => r.id),
+    );
+    return {
+      items: records.map((record) => toEventDetails(record, waitlistCounts.get(record.id) ?? 0)),
+      total,
+    };
+  }
+
+  /**
+   * Loads only the organizer's active dashboard scope (`DRAFT` or upcoming `PUBLISHED` events)
+   * alongside their waitlisted counts in one consistent transaction (US27 / SCRUM-70).
+   */
+  async findDashboardEvents(organizerId: string, now: Date): Promise<EventDetails[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const records = await tx.event.findMany({
+        where: {
+          organizerId,
+          OR: [
+            { status: EventStatus.DRAFT },
+            { status: EventStatus.PUBLISHED, endsAt: { gte: now } },
+          ],
+        },
+        include: eventDetailsInclude,
+        orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+      });
+      const waitlistCounts = await loadWaitlistCounts(
+        tx,
+        records.map((r) => r.id),
+      );
+      return records.map((record) => toEventDetails(record, waitlistCounts.get(record.id) ?? 0));
+    });
   }
 
   async create(data: NewEventData): Promise<EventDetails> {
@@ -144,15 +211,19 @@ export class PrismaEventRepository implements EventRepository {
       if (locked.length === 0) {
         return null;
       }
+      const waitlistCount = await tx.registration.count({
+        where: { eventId: id, status: RegistrationStatus.WAITLISTED },
+      });
       const current = toEventDetails(
         await tx.event.findUniqueOrThrow({ where: { id }, include: eventDetailsInclude }),
+        waitlistCount,
       );
       const changes = decide(current);
       if (Object.values(changes).every((value) => value === undefined)) {
         return current;
       }
       const record = await tx.event.update({ where: { id }, data: changes, include: eventDetailsInclude });
-      return toEventDetails(record);
+      return toEventDetails(record, waitlistCount);
     });
   }
 
@@ -165,8 +236,12 @@ export class PrismaEventRepository implements EventRepository {
       if (locked.length === 0) {
         return null;
       }
+      const waitlistCount = await tx.registration.count({
+        where: { eventId: id, status: RegistrationStatus.WAITLISTED },
+      });
       const current = toEventDetails(
         await tx.event.findUniqueOrThrow({ where: { id }, include: eventDetailsInclude }),
+        waitlistCount,
       );
       const status = decide(current);
       if (status === current.status) {
@@ -175,11 +250,11 @@ export class PrismaEventRepository implements EventRepository {
       if (status === EventStatus.CANCELLED) {
         await tx.registration.updateMany({
           where: { eventId: id, status: { not: RegistrationStatus.CANCELLED } },
-          data: { status: RegistrationStatus.CANCELLED, position: null },
+          data: { status: RegistrationStatus.CANCELLED, position: null, promotedAt: null },
         });
       }
       const record = await tx.event.update({ where: { id }, data: { status }, include: eventDetailsInclude });
-      return toEventDetails(record);
+      return toEventDetails(record, status === EventStatus.CANCELLED ? 0 : waitlistCount);
     });
   }
 
@@ -188,7 +263,32 @@ export class PrismaEventRepository implements EventRepository {
     if (!isUuid(id)) {
       return null;
     }
-    const record = await this.prisma.event.findUnique({ where: { id }, include: eventDetailsInclude });
-    return record === null ? null : toEventDetails(record);
+    const [record, waitlistCount] = await this.prisma.$transaction([
+      this.prisma.event.findUnique({ where: { id }, include: eventDetailsInclude }),
+      this.prisma.registration.count({ where: { eventId: id, status: RegistrationStatus.WAITLISTED } }),
+    ]);
+    return record === null ? null : toEventDetails(record, waitlistCount);
+  }
+
+  async findActiveNotificationRecipients(eventId: string): Promise<EventNotificationRecipient[]> {
+    if (!isUuid(eventId)) {
+      return [];
+    }
+    const records = await this.prisma.registration.findMany({
+      where: {
+        eventId,
+        status: { in: [RegistrationStatus.CONFIRMED, RegistrationStatus.WAITLISTED] },
+      },
+      include: {
+        user: { select: { id: true, displayName: true, email: true } },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    return records.map((record) => ({
+      userId: record.user.id,
+      displayName: record.user.displayName,
+      email: record.user.email,
+      status: record.status,
+    }));
   }
 }

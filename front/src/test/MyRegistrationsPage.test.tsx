@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MyRegistrationsPage } from "@/app/me/registrations/MyRegistrationsPage";
 import { api } from "@/api/client";
 import { ApiError } from "@/api/errors";
@@ -37,6 +37,13 @@ describe("MyRegistrationsPage (Écran 06 — US14 / US13 / US21 / US28)", () => 
     vi.restoreAllMocks();
     pushMock.mockReset();
     currentSearch = "";
+    // Les fixtures ont des dates fixes : on fige « maintenant » pour que À venir / Passées restent stables.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("affiche le squelette de chargement puis les sections À venir, Passées et le bandeau de promotion", async () => {

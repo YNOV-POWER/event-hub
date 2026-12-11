@@ -220,14 +220,16 @@ describe("API security baseline (PostgreSQL integration)", () => {
           headers: {
             Origin: origin,
             "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "authorization,content-type",
+            "Access-Control-Request-Headers": "authorization,content-type,x-request-id,idempotency-key",
           },
         });
 
       const allowed = await preflight(ALLOWED_ORIGIN);
       expect(allowed.status).toBe(204);
       expect(allowed.headers.get("access-control-allow-origin")).toBe(ALLOWED_ORIGIN);
-      expect(allowed.headers.get("access-control-allow-headers")).toBe("Authorization,Content-Type");
+      expect(allowed.headers.get("access-control-allow-headers")).toBe(
+        "Authorization,Content-Type,X-Request-Id,Idempotency-Key",
+      );
 
       const other = await preflight("https://evil.example.test");
       expect(other.headers.get("access-control-allow-origin")).toBeNull();

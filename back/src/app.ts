@@ -90,8 +90,8 @@ export function createApp({
     ...DEFAULT_SECURITY,
     ...security,
   };
-  const appLogger =
-    logger ?? createLogger({ level: process.env["NODE_ENV"] === "test" ? "silent" : "info" });
+  const isTestEnv = process.env["NODE_ENV"] === "test" || process.env["VITEST"] === "true";
+  const appLogger = logger ?? createLogger({ level: isTestEnv ? "silent" : "info" });
   const metricsRegistry = metrics ?? new MetricsRegistry();
 
   const app = express();

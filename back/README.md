@@ -107,6 +107,7 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 | — | `POST /api/me/organizer-role` | Attribution du rôle `ORGANIZER` en self-service (US22), idempotent, renvoie un nouveau jeton `Bearer` |
 | E4 | `POST /api/events` | Crée un événement en `DRAFT` (US05). Rôle `ORGANIZER`. Voir ci-dessous |
 | E3 | `GET /api/me/events` | Événements de l'organisateur connecté, passés inclus (US05). Rôle `ORGANIZER`. Voir ci-dessous |
+| — | `GET /api/me/dashboard` | Tableau de bord agrégé de l'organisateur connecté : KPIs (`upcomingPublishedCount`, `averageFillPercent`, `totalWaitlistCount`…), 4 prochains événements, brouillons et alertes (`almostFullEvent`, `topWaitlistedEvent`) (US27). Rôle `ORGANIZER` |
 | E5 | `PATCH /api/events/{id}` | Modifie un événement (US07) + déclenche le hook de notification `EventChangeNotifier` si date/lieu change sur un événement publié (US18). Rôle `ORGANIZER`, propriétaire |
 | E6 | `POST /api/events/{id}/publish` | Publie un brouillon (US06). Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
 | E7 | `POST /api/events/{id}/cancel` | Annule un événement et toutes ses inscriptions (US08, R7), de façon idempotente. Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |

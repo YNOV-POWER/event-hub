@@ -729,6 +729,36 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+  /me/dashboard:
+    get:
+      tags: [Events]
+      operationId: getOrganizerDashboard
+      summary: Tableau de bord agrégé de l'organisateur connecté (US27)
+      description: |
+        Réservé au rôle `ORGANIZER`. Agrège côté serveur les indicateurs du tableau de bord de
+        l'organisateur connecté sur l'ensemble de ses événements actifs (`DRAFT` et `PUBLISHED` à venir,
+        sans limite de pagination), ses 4 prochains événements publiés, ses brouillons et les alertes
+        « À faire » (`almostFullEvent`, `topWaitlistedEvent`).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Indicateurs et sélections du tableau de bord organisateur.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizerDashboardResponse"
+        "400":
+          $ref: "#/components/responses/InvalidQueryParam"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /events/{id}/registrations:
     get:
       tags: [Registrations]
@@ -1133,6 +1163,11 @@ components:
           type: integer
           description: "`capacity - confirmedCount`"
           readOnly: true
+        waitlistCount:
+          type: integer
+          minimum: 0
+          description: Nombre d'inscriptions actuellement en statut `WAITLISTED`.
+          readOnly: true
         status:
           $ref: "#/components/schemas/EventStatus"
         organizer:
@@ -1154,6 +1189,7 @@ components:
         capacity: 30
         confirmedCount: 2
         remainingSeats: 28
+        waitlistCount: 0
         status: PUBLISHED
         organizer:
           id: 00000000-0000-4000-8100-000000000001
@@ -1188,6 +1224,79 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/Event"
+    OrganizerDashboardMetrics:
+      type: object
+      required:
+        - upcomingPublishedCount
+        - upcomingThisMonthCount
+        - draftsCount
+        - totalConfirmedCount
+        - totalCapacity
+        - averageFillPercent
+        - totalWaitlistCount
+        - waitlistEventsCount
+      properties:
+        upcomingPublishedCount:
+          type: integer
+          minimum: 0
+        upcomingThisMonthCount:
+          type: integer
+          minimum: 0
+        draftsCount:
+          type: integer
+          minimum: 0
+        totalConfirmedCount:
+          type: integer
+          minimum: 0
+        totalCapacity:
+          type: integer
+          minimum: 0
+        averageFillPercent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          nullable: true
+        totalWaitlistCount:
+          type: integer
+          minimum: 0
+        waitlistEventsCount:
+          type: integer
+          minimum: 0
+    OrganizerDashboardHighlights:
+      type: object
+      required: [almostFullEvent, topWaitlistedEvent]
+      properties:
+        almostFullEvent:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/Event"
+        topWaitlistedEvent:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/Event"
+    OrganizerDashboard:
+      type: object
+      required: [metrics, upcomingEvents, drafts, highlights]
+      properties:
+        metrics:
+          $ref: "#/components/schemas/OrganizerDashboardMetrics"
+        upcomingEvents:
+          type: array
+          maxItems: 4
+          items:
+            $ref: "#/components/schemas/Event"
+        drafts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        highlights:
+          $ref: "#/components/schemas/OrganizerDashboardHighlights"
+    OrganizerDashboardResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/OrganizerDashboard"
     CreateEventRequest:
       type: object
       required: [title, category, location, startsAt, endsAt, capacity]

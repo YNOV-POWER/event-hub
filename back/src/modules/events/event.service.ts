@@ -11,7 +11,14 @@ import {
 import type { FieldError } from "../../errors/app-error.js";
 import { ConsoleEventChangeNotifier } from "./event-change.notifier.js";
 import type { EventChangeNotifier, EventScheduleOrLocationDiff } from "./event-change.notifier.js";
-import type { EventChanges, EventDetails, EventPage, EventSort, NewEventInput } from "./event.model.js";
+import type {
+  EventChanges,
+  EventDetails,
+  EventPage,
+  EventSort,
+  NewEventInput,
+  OrganizerDashboard,
+} from "./event.model.js";
 import type { EventRepository } from "./event.repository.js";
 
 export interface ListPublishedEventsParams {
@@ -74,6 +81,90 @@ export class EventService {
       limit: params.pageSize,
     });
     return toPaginated(page, params.page, params.pageSize);
+  }
+
+  /**
+   * Aggregated organizer dashboard (`GET /api/me/dashboard`, US27 / SCRUM-70).
+   * Computes all KPIs server-side across all of the organizer's active events (not capped at 100 rows).
+   */
+  async getOrganizerDashboard(organizerId: string): Promise<OrganizerDashboard> {
+    const currentTime = this.now();
+    const events = await this.events.findDashboardEvents(organizerId, currentTime);
+
+    const currentYear = currentTime.getUTCFullYear();
+    const currentMonth = currentTime.getUTCMonth();
+
+    const drafts: EventDetails[] = [];
+    const upcomingPublished: EventDetails[] = [];
+
+    for (const event of events) {
+      if (event.status === EventStatus.DRAFT) {
+        drafts.push(event);
+      } else if (event.status === EventStatus.PUBLISHED && event.endsAt >= currentTime) {
+        upcomingPublished.push(event);
+      }
+    }
+
+    upcomingPublished.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.id.localeCompare(b.id));
+    drafts.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.id.localeCompare(b.id));
+
+    let upcomingThisMonthCount = 0;
+    let totalConfirmedCount = 0;
+    let totalCapacity = 0;
+    let totalWaitlistCount = 0;
+    let waitlistEventsCount = 0;
+    let almostFullEvent: EventDetails | null = null;
+    let highestFillRatio = -1;
+    let topWaitlistedEvent: EventDetails | null = null;
+
+    for (const event of upcomingPublished) {
+      if (
+        event.startsAt.getUTCFullYear() === currentYear &&
+        event.startsAt.getUTCMonth() === currentMonth
+      ) {
+        upcomingThisMonthCount += 1;
+      }
+
+      totalConfirmedCount += event.confirmedCount;
+      totalCapacity += event.capacity;
+
+      if (event.waitlistCount > 0) {
+        totalWaitlistCount += event.waitlistCount;
+        waitlistEventsCount += 1;
+        if (topWaitlistedEvent === null || event.waitlistCount > topWaitlistedEvent.waitlistCount) {
+          topWaitlistedEvent = event;
+        }
+      }
+
+      const remainingSeats = Math.max(0, event.capacity - event.confirmedCount);
+      const ratio = event.capacity > 0 ? event.confirmedCount / event.capacity : 0;
+      if ((ratio >= 0.8 || remainingSeats <= 5) && ratio > highestFillRatio) {
+        highestFillRatio = ratio;
+        almostFullEvent = event;
+      }
+    }
+
+    const averageFillPercent =
+      totalCapacity > 0 ? Math.round((totalConfirmedCount / totalCapacity) * 100) : null;
+
+    return {
+      metrics: {
+        upcomingPublishedCount: upcomingPublished.length,
+        upcomingThisMonthCount,
+        draftsCount: drafts.length,
+        totalConfirmedCount,
+        totalCapacity,
+        averageFillPercent,
+        totalWaitlistCount,
+        waitlistEventsCount,
+      },
+      upcomingEvents: upcomingPublished.slice(0, 4),
+      drafts,
+      highlights: {
+        almostFullEvent,
+        topWaitlistedEvent,
+      },
+    };
   }
 
   /** E4: an event is always created as a DRAFT owned by the caller, and must start in the future. */

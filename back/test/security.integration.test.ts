@@ -275,6 +275,60 @@ describe("API security baseline (PostgreSQL integration)", () => {
         await limited.close();
       }
     });
+
+    it("limits sensitive event registration mutations per authenticated user without blocking other users (US24)", async () => {
+      const limited = await startServer(prisma, { sensitiveRateLimit: { limit: 2, windowMs: 60_000 } });
+      try {
+        // Alice is already registered on `publishedEventId` -> 409 twice, then 3rd call hits 429
+        expect(
+          (await call(limited.baseUrl, `/api/events/${publishedEventId}/registrations`, { method: "POST", token: aliceToken })).status,
+        ).toBe(409);
+        expect(
+          (await call(limited.baseUrl, `/api/events/${publishedEventId}/registrations`, { method: "POST", token: aliceToken })).status,
+        ).toBe(409);
+
+        const blocked = await call(limited.baseUrl, `/api/events/${publishedEventId}/registrations`, {
+          method: "POST",
+          token: aliceToken,
+        });
+        expectSafeProblem(blocked, 429, "TOO_MANY_REQUESTS");
+        expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+
+        // Bob shares the same loopback IP but has his own per-user quota (still allowed)
+        const bobAttempt = await call(limited.baseUrl, `/api/events/${draftEventId}/registrations`, {
+          method: "POST",
+          token: bobToken,
+        });
+        expect(bobAttempt.status).toBe(404);
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("limits self-service role upgrade and organizer write routes (US24)", async () => {
+      const limited = await startServer(prisma, { sensitiveRateLimit: { limit: 1, windowMs: 60_000 } });
+      try {
+        expect(
+          (await call(limited.baseUrl, "/api/me/organizer-role", { method: "POST", token: ownerToken })).status,
+        ).toBe(200);
+        expectSafeProblem(
+          await call(limited.baseUrl, "/api/me/organizer-role", { method: "POST", token: ownerToken }),
+          429,
+          "TOO_MANY_REQUESTS",
+        );
+
+        expect(
+          (await call(limited.baseUrl, "/api/events", { method: "POST", token: ownerToken, body: {} })).status,
+        ).toBe(422);
+        expectSafeProblem(
+          await call(limited.baseUrl, "/api/events", { method: "POST", token: ownerToken, body: {} }),
+          429,
+          "TOO_MANY_REQUESTS",
+        );
+      } finally {
+        await limited.close();
+      }
+    });
   });
 
   describe("input validation and error bodies", () => {

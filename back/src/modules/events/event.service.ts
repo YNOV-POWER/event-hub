@@ -9,6 +9,8 @@ import {
   ValidationError,
 } from "../../errors/app-error.js";
 import type { FieldError } from "../../errors/app-error.js";
+import { ConsoleEventChangeNotifier } from "./event-change.notifier.js";
+import type { EventChangeNotifier, EventScheduleOrLocationDiff } from "./event-change.notifier.js";
 import type { EventChanges, EventDetails, EventPage, EventSort, NewEventInput } from "./event.model.js";
 import type { EventRepository } from "./event.repository.js";
 
@@ -45,6 +47,7 @@ export class EventService {
   constructor(
     private readonly events: EventRepository,
     private readonly now: () => Date = () => new Date(),
+    private readonly notifier: EventChangeNotifier = new ConsoleEventChangeNotifier(),
   ) {}
 
   /** Public catalogue: PUBLISHED events starting from `from` (defaults to now). */
@@ -86,8 +89,10 @@ export class EventService {
   /**
    * E5. Checked in this order, on the event read under a row lock: ownership (someone else's DRAFT is a 404 so its
    * existence is not revealed, any other status a 403), status (CANCELLED: 409), dates, then capacity (R6: 409).
+   * When a PUBLISHED event's date or location actually changes, notifies active registrants (US18).
    */
   async update(id: string, editorId: string, changes: EventChanges): Promise<EventDetails> {
+    let before: EventDetails | null = null;
     const event = await this.events.update(id, (current) => {
       this.assertOrganizer(current, editorId, "Only the organizer of this event can edit it.");
       if (current.status === EventStatus.CANCELLED) {
@@ -97,11 +102,29 @@ export class EventService {
       if (changes.capacity !== undefined && changes.capacity < current.confirmedCount) {
         throw new CapacityBelowConfirmedError(current.confirmedCount);
       }
+      before = current;
       return changes;
     });
     if (event === null) {
       throw new NotFoundError("Event not found.");
     }
+
+    if (before !== null && event.status === EventStatus.PUBLISHED) {
+      const diff = computeScheduleOrLocationDiff(before, event);
+      if (diff !== null) {
+        const recipients = await this.events.findActiveNotificationRecipients(event.id);
+        if (recipients.length > 0) {
+          await this.notifier.notifyEventChanged({
+            eventId: event.id,
+            eventTitle: event.title,
+            changedAt: this.now(),
+            changes: diff,
+            recipients,
+          });
+        }
+      }
+    }
+
     return event;
   }
 
@@ -192,4 +215,23 @@ export class EventService {
     }
     return event;
   }
+}
+
+function computeScheduleOrLocationDiff(
+  before: EventDetails,
+  after: EventDetails,
+): EventScheduleOrLocationDiff | null {
+  const startsAtChanged = before.startsAt.getTime() !== after.startsAt.getTime();
+  const endsAtChanged = before.endsAt.getTime() !== after.endsAt.getTime();
+  const locationChanged = before.location !== after.location;
+
+  if (!startsAtChanged && !endsAtChanged && !locationChanged) {
+    return null;
+  }
+
+  return {
+    ...(startsAtChanged ? { startsAt: { previous: before.startsAt, current: after.startsAt } } : {}),
+    ...(endsAtChanged ? { endsAt: { previous: before.endsAt, current: after.endsAt } } : {}),
+    ...(locationChanged ? { location: { previous: before.location, current: after.location } } : {}),
+  };
 }

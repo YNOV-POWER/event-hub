@@ -69,12 +69,7 @@ export class AuthService {
             throw new InvalidCredentialsError();
         }
 
-        const accessToken = await new SignJWT({ role: user.role })
-            .setProtectedHeader({ alg: JWT_ALGORITHM })
-            .setSubject(user.id)
-            .setIssuedAt()
-            .setExpirationTime(Math.floor(Date.now() / 1000) + ACCESS_TOKEN_TTL_SECONDS)
-            .sign(this.jwtKey);
+        const accessToken = await this.signAccessToken(user.id, user.role);
 
         return {
             accessToken,
@@ -82,6 +77,43 @@ export class AuthService {
             expiresIn: ACCESS_TOKEN_TTL_SECONDS,
             user: { id: user.id, displayName: user.displayName, role: user.role },
         };
+    }
+
+    /**
+     * US22 (SCRUM-61): self-service upgrade from PARTICIPANT to ORGANIZER.
+     * Idempotent when already ORGANIZER; returns a fresh Bearer token carrying the updated `role` claim.
+     */
+    async grantOrganizerRole(id: string) {
+        let user;
+        try {
+            user = await this.prisma.user.update({
+                where: { id },
+                data: { role: UserRole.ORGANIZER },
+                select: USER_SELECT,
+            });
+        } catch (error) {
+            if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+                throw new UnauthenticatedError();
+            }
+            throw error;
+        }
+
+        const accessToken = await this.signAccessToken(user.id, user.role);
+        return {
+            accessToken,
+            tokenType: "Bearer" as const,
+            expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+            user,
+        };
+    }
+
+    private signAccessToken(userId: string, role: UserRole): Promise<string> {
+        return new SignJWT({ role })
+            .setProtectedHeader({ alg: JWT_ALGORITHM })
+            .setSubject(userId)
+            .setIssuedAt()
+            .setExpirationTime(Math.floor(Date.now() / 1000) + ACCESS_TOKEN_TTL_SECONDS)
+            .sign(this.jwtKey);
     }
 
     /** Identity of a valid access token, or null if it is malformed, expired or not signed with our key. */

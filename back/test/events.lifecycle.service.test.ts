@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { EventCategory, EventStatus } from "../generated/prisma/enums.js";
+import { describe, expect, it, vi } from "vitest";
+import { EventCategory, EventStatus, RegistrationStatus } from "../generated/prisma/enums.js";
 import { loadOpenApiDocument } from "../src/docs/openapi.js";
 import {
   ForbiddenError,
@@ -7,6 +7,8 @@ import {
   NotFoundError,
   ValidationError,
 } from "../src/errors/app-error.js";
+import { ConsoleEventChangeNotifier } from "../src/modules/events/event-change.notifier.js";
+import type { EventChangeNotice, EventNotificationRecipient } from "../src/modules/events/event-change.notifier.js";
 import type { EventChanges, EventDetails, EventPage, NewEventData } from "../src/modules/events/event.model.js";
 import type { EventRepository } from "../src/modules/events/event.repository.js";
 import { EventService } from "../src/modules/events/event.service.js";
@@ -39,6 +41,7 @@ function buildEvent(id: string, overrides: Partial<EventDetails> = {}): EventDet
 
 class InMemoryEventRepository implements EventRepository {
   readonly events = new Map<string, EventDetails>();
+  readonly recipients = new Map<string, EventNotificationRecipient[]>();
   writes = 0;
 
   constructor(events: readonly EventDetails[]) {
@@ -68,9 +71,16 @@ class InMemoryEventRepository implements EventRepository {
     if (current === undefined) {
       return Promise.resolve(null);
     }
-    const updated = { ...current, ...decide(current) };
+    const definedChanges = Object.fromEntries(
+      Object.entries(decide(current)).filter(([, value]) => value !== undefined),
+    );
+    const updated = { ...current, ...definedChanges };
     this.events.set(id, updated);
     return Promise.resolve(updated);
+  }
+
+  findActiveNotificationRecipients(eventId: string): Promise<EventNotificationRecipient[]> {
+    return Promise.resolve(this.recipients.get(eventId) ?? []);
   }
 
   changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails | null> {
@@ -99,8 +109,14 @@ class InMemoryEventRepository implements EventRepository {
 
 function setup(events: readonly EventDetails[]) {
   const repository = new InMemoryEventRepository(events);
-  const service = new EventService(repository, () => NOW);
-  return { repository, service };
+  const notices: EventChangeNotice[] = [];
+  const notifier = {
+    notifyEventChanged(notice: EventChangeNotice) {
+      notices.push(notice);
+    },
+  };
+  const service = new EventService(repository, () => NOW, notifier);
+  return { repository, notices, service };
 }
 
 describe("EventService.publish (E6, US06)", () => {
@@ -206,6 +222,83 @@ describe("EventService.cancel (E7, US08)", () => {
     await expect(service.cancel("other-draft", ORGANIZER_ID)).rejects.toBeInstanceOf(NotFoundError);
     await expect(service.cancel("other-cancelled", ORGANIZER_ID)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.cancel("missing", ORGANIZER_ID)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("Notification de changement de date ou de lieu (US18 / SCRUM-54)", () => {
+  const recipient: EventNotificationRecipient = {
+    userId: "00000000-0000-4000-8100-000000000003",
+    displayName: "Ada",
+    email: "ada@example.com",
+    status: RegistrationStatus.CONFIRMED,
+  };
+
+  it("déclenche le hook de notification quand le lieu ou les dates d'un événement publié changent", async () => {
+    const { repository, notices, service } = setup([
+      buildEvent("pub", { status: EventStatus.PUBLISHED, confirmedCount: 1 }),
+    ]);
+    repository.recipients.set("pub", [recipient]);
+
+    const newStart = new Date("2026-12-22T18:00:00.000Z");
+    const newEnd = new Date("2026-12-22T21:00:00.000Z");
+
+    await service.update("pub", ORGANIZER_ID, {
+      location: "Salle Bellecour, Lyon",
+      startsAt: newStart,
+      endsAt: newEnd,
+    });
+
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      eventId: "pub",
+      eventTitle: "TypeScript Workshop",
+      changedAt: NOW,
+      changes: {
+        location: { previous: "Hub Central, Lyon", current: "Salle Bellecour, Lyon" },
+        startsAt: { previous: FUTURE, current: newStart },
+        endsAt: { previous: new Date(FUTURE.getTime() + 3 * 3_600_000), current: newEnd },
+      },
+      recipients: [recipient],
+    });
+  });
+
+  it("ne notifie pas pour un brouillon, un changement hors date/lieu, une valeur identique ou sans inscrit", async () => {
+    const { repository, notices, service } = setup([
+      buildEvent("pub", { status: EventStatus.PUBLISHED, confirmedCount: 1 }),
+      buildEvent("draft", { status: EventStatus.DRAFT }),
+      buildEvent("empty", { status: EventStatus.PUBLISHED, confirmedCount: 0 }),
+    ]);
+    repository.recipients.set("pub", [recipient]);
+    repository.recipients.set("draft", [recipient]);
+
+    await service.update("pub", ORGANIZER_ID, { title: "Nouveau titre", capacity: 40 });
+    await service.update("pub", ORGANIZER_ID, { location: "Hub Central, Lyon" });
+    await service.update("draft", ORGANIZER_ID, { location: "Autre salle" });
+    await service.update("empty", ORGANIZER_ID, { location: "Autre salle" });
+
+    expect(notices).toHaveLength(0);
+  });
+
+  it("journalise un JSON structuré sans fuite d'email avec ConsoleEventChangeNotifier", () => {
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      const notifier = new ConsoleEventChangeNotifier();
+      notifier.notifyEventChanged({
+        eventId: "pub",
+        eventTitle: "TypeScript Workshop",
+        changedAt: NOW,
+        changes: { location: { previous: "A", current: "B" } },
+        recipients: [recipient],
+      });
+
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      const logged = String(infoSpy.mock.calls[0]?.[0]);
+      expect(logged).toContain("event.schedule_or_location_changed");
+      expect(logged).toContain(recipient.userId);
+      expect(logged).not.toContain(recipient.email);
+    } finally {
+      infoSpy.mockRestore();
+    }
   });
 });
 

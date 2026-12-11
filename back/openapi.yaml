@@ -667,6 +667,33 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "500":
           $ref: "#/components/responses/InternalError"
+  /me/organizer-role:
+    post:
+      tags: [Auth]
+      operationId: grantOrganizerRole
+      summary: Passer en rôle ORGANIZER en self-service (US22)
+      description: |
+        Attribue le rôle `ORGANIZER` à l'utilisateur connecté et renvoie un nouveau jeton Bearer portant
+        la claim `role: ORGANIZER` (immédiatement utilisable sur les routes organisateur). Opération
+        idempotente si l'utilisateur est déjà `ORGANIZER`. Soumis au rate limiting par utilisateur (`429`).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Rôle `ORGANIZER` attribué et nouveau jeton d'accès émis.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /me/events:
     get:
       tags: [Events]
@@ -758,8 +785,9 @@ paths:
         - L'organisateur propriétaire de l'événement ne peut pas s'y inscrire (`403 FORBIDDEN`).
         - Événement non `PUBLISHED`, déjà commencé ou terminé → `422 REGISTRATION_CLOSED`.
         - Utilisateur déjà inscrit (`CONFIRMED` ou `WAITLISTED`) → `409 ALREADY_REGISTERED` (aucun doublon créé).
-        - Plus aucune place disponible (`confirmedCount >= capacity`) → `409 EVENT_FULL`.
-        - Une inscription précédemment `CANCELLED` est réactivée si une place est disponible.
+        - Plus aucune place disponible (`confirmedCount >= capacity`) → inscription automatique en liste d'attente FIFO (`201`, `status: WAITLISTED`, `position >= 1`, US20).
+        - Une inscription précédemment `CANCELLED` est réactivée (`CONFIRMED` si une place est libre, sinon `WAITLISTED` en fin de file).
+        - Soumis au rate limiting par utilisateur authentifié (`429 TOO_MANY_REQUESTS`, US24).
       security:
         - bearerAuth: []
       parameters:
@@ -784,7 +812,7 @@ paths:
               $ref: "#/components/schemas/CreateRegistrationRequest"
       responses:
         "201":
-          description: Inscription confirmée.
+          description: Inscription créée (`CONFIRMED` ou `WAITLISTED` en liste d'attente FIFO).
           headers:
             X-Request-Id:
               $ref: "#/components/headers/X-Request-Id"
@@ -806,6 +834,8 @@ paths:
           $ref: "#/components/responses/RegistrationConflict"
         "422":
           $ref: "#/components/responses/RegistrationUnprocessable"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
   /events/{id}/registrations/export:
@@ -866,6 +896,9 @@ paths:
       summary: Se désinscrire d'un événement
       description: |
         Annule l'inscription de l'utilisateur authentifié et libère la place de façon atomique.
+        Si un participant `CONFIRMED` se désinscrit d'un événement `PUBLISHED` non commencé, le premier
+        inscrit en liste d'attente (`WAITLISTED`) est automatiquement promu `CONFIRMED` (`promotedAt`
+        renseigné) dans la même transaction et les positions suivantes sont décalées (US21).
         Opération idempotente : un appel répété ou sans inscription préalable renvoie `204`.
       security:
         - bearerAuth: []
@@ -886,6 +919,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
   /me/registrations:

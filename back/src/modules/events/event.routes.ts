@@ -13,14 +13,18 @@ export function createEventRouter(
   controller: EventController,
   organizerOnly: OrganizerGuards,
   identifyCaller: RequestHandler,
+  writeLimiter?: RequestHandler,
 ): Router {
   const router = Router();
+  const guardedWrite: RequestHandler[] =
+    writeLimiter !== undefined ? [...organizerOnly, writeLimiter] : [...organizerOnly];
+
   router.get("/", controller.list);
-  router.post("/", ...organizerOnly, controller.create);
+  router.post("/", ...guardedWrite, controller.create);
   router.get("/:id", identifyCaller, controller.getById);
-  router.patch("/:id", ...organizerOnly, controller.update);
-  router.post("/:id/publish", ...organizerOnly, controller.publish);
-  router.post("/:id/cancel", ...organizerOnly, controller.cancel);
+  router.patch("/:id", ...guardedWrite, controller.update);
+  router.post("/:id/publish", ...guardedWrite, controller.publish);
+  router.post("/:id/cancel", ...guardedWrite, controller.cancel);
   return router;
 }
 

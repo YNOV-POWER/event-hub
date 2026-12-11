@@ -23,4 +23,18 @@ describe("loadEnv security settings", () => {
     expect(() => loadEnv({ DATABASE_URL: BASE.DATABASE_URL })).toThrow(/JWT_SECRET/);
     expect(() => loadEnv({ ...BASE, JWT_SECRET: "short" })).toThrow(/JWT_SECRET/);
   });
+
+  it("applies defaults and validates sensitive route rate limit settings", () => {
+    expect(loadEnv(BASE)).toMatchObject({
+      SENSITIVE_RATE_LIMIT_MAX: 30,
+      SENSITIVE_RATE_LIMIT_WINDOW_MS: 60_000,
+    });
+    expect(
+      loadEnv({ ...BASE, SENSITIVE_RATE_LIMIT_MAX: "5", SENSITIVE_RATE_LIMIT_WINDOW_MS: "10000" }),
+    ).toMatchObject({
+      SENSITIVE_RATE_LIMIT_MAX: 5,
+      SENSITIVE_RATE_LIMIT_WINDOW_MS: 10_000,
+    });
+    expect(() => loadEnv({ ...BASE, SENSITIVE_RATE_LIMIT_MAX: "0" })).toThrow(/SENSITIVE_RATE_LIMIT_MAX/);
+  });
 });

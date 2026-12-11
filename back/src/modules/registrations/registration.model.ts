@@ -6,6 +6,7 @@ export interface RegistrationRecord {
   userId: string;
   status: RegistrationStatus;
   position: number | null;
+  promotedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

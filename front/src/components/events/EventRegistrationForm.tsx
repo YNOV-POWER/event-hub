@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Input } from "@/components/ui/Input";
 import styles from "./EventRegistrationForm.module.css";
+import { getApiErrorMessage } from "@/api/error-message";
 
 const KNOWN_FIELDS = new Set<keyof CreateRegistrationDto>([
   "participantName",
@@ -113,9 +114,7 @@ export function EventRegistrationForm({
   const isFull = remainingSeats <= 0;
 
   const translatedServerMessage = serverError
-    ? t(`errors.codes.${serverError.code}`, {
-        defaultValue: t("errors.genericDescription"),
-      })
+    ? getApiErrorMessage(serverError, t)
     : null;
 
   return (

@@ -19,6 +19,7 @@ import { Select } from "@/components/ui/Select";
 import { Textarea } from "@/components/ui/Textarea";
 import type { EventFormValues } from "@/hooks/useSaveEvent";
 import styles from "./EventFormView.module.css";
+import { getApiErrorMessage } from "@/api/error-message";
 
 const CATEGORIES = ["WORKSHOP", "CONFERENCE", "CONCERT", "OTHER"] as const satisfies readonly EventCategory[];
 const DESCRIPTION_MAX = 5000;
@@ -211,7 +212,7 @@ export function EventFormView({
   } else if (serverError) {
     banner = {
       tone: "danger",
-      message: t(`errors.codes.${serverError.code}`, { defaultValue: t("errors.genericDescription") }),
+      message: getApiErrorMessage(serverError, t),
     };
   }
 

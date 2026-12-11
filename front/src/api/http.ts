@@ -1,4 +1,4 @@
-import { ApiError } from "./errors";
+import { ApiError, parseRetryAfter } from "./errors";
 
 export interface HttpClientConfig {
   getToken: () => string | null;
@@ -130,6 +130,7 @@ export async function http<TResponse>(
           response.status,
           errorBody,
           response.headers.get("X-Request-Id"),
+          parseRetryAfter(response.headers.get("Retry-After")),
         );
 
         if (attempt < maxRetries && response.status >= 500) {

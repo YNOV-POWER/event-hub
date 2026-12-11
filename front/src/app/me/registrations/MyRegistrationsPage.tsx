@@ -13,6 +13,7 @@ import { Toast } from "@/components/ui/Toast";
 import { useCancelRegistration } from "@/hooks/useCancelRegistration";
 import { useMyRegistrations } from "@/hooks/useMyRegistrations";
 import { downloadEventIcs } from "@/i18n/calendar";
+import { getApiErrorMessage } from "@/api/error-message";
 
 export function splitRegistrations(
   items: readonly MyRegistrationItem[],
@@ -117,9 +118,7 @@ export function MyRegistrationsPage() {
 
   const isWaitlistTarget = pendingCancel?.status === "WAITLISTED";
   const modalErrorMessage = cancelMutation.error
-    ? t(`errors.codes.${cancelMutation.error.code}`, {
-        defaultValue: t("errors.genericDescription"),
-      })
+    ? getApiErrorMessage(cancelMutation.error, t)
     : null;
 
   return (

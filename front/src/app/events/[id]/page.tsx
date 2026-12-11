@@ -26,7 +26,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       },
     };
   } catch (error) {
-    console.error("generateMetadata /events/[id] :", error);
+    // Journal serveur minimal : jamais l'objet d'erreur complet (stack, URL interne, réponse brute)
+    console.error("generateMetadata /events/[id] failed:", error instanceof Error ? error.name : "UnknownError");
     return { alternates: { canonical } };
   }
 }

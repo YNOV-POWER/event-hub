@@ -11,6 +11,7 @@ import { SkeletonCard } from "@/components/ui/SkeletonCard";
 import { useEvent } from "@/hooks/useEvent";
 import { useRegisterToEvent } from "@/hooks/useRegisterToEvent";
 import styles from "./EventDetailPage.module.css";
+import { getApiErrorMessage } from "@/api/error-message";
 
 export function EventDetailPage({ eventId }: { readonly eventId: string }) {
   const { t } = useTranslation();
@@ -47,9 +48,7 @@ export function EventDetailPage({ eventId }: { readonly eventId: string }) {
       <ErrorState
         variant="technical"
         title={t("errors.genericTitle")}
-        description={t(`errors.codes.${error.code}`, {
-          defaultValue: t("errors.genericDescription"),
-        })}
+        description={getApiErrorMessage(error, t)}
         requestId={error.requestId}
         onRetry={() => void refetch()}
         homeHref="/events"

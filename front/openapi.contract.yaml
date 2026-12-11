@@ -919,6 +919,7 @@ components:
         - REGISTRATION_CLOSED
         - VALIDATION_FAILED
         - TOO_MANY_REQUESTS
+        - PAYLOAD_TOO_LARGE
         - INTERNAL_ERROR
     Problem:
       type: object

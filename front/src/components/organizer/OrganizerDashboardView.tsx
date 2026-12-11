@@ -18,6 +18,7 @@ import { SkeletonRow } from "@/components/ui/SkeletonRow";
 import { StatCard } from "@/components/ui/StatCard";
 import { formatShortEventDate } from "@/i18n/formatters";
 import styles from "./OrganizerDashboardView.module.css";
+import { getApiErrorMessage } from "@/api/error-message";
 
 export interface OrganizerDashboardMetrics {
   readonly upcomingPublished: readonly EventItem[];
@@ -124,9 +125,7 @@ function mapDashboardError(error: ApiError, t: TFunction) {
   return {
     variant: "technical" as const,
     title: t("errors.genericTitle"),
-    description: t(`errors.codes.${error.code}`, {
-      defaultValue: t("errors.genericDescription"),
-    }),
+    description: getApiErrorMessage(error, t),
   };
 }
 

@@ -1,7 +1,6 @@
 import { EventStatus, RegistrationStatus } from "../../../generated/prisma/enums.js";
 import {
   AlreadyRegisteredError,
-  EventFullError,
   ForbiddenError,
   NotFoundError,
   RegistrationClosedError,
@@ -84,9 +83,14 @@ export class RegistrationService {
       }
 
       // Atomic capacity check while holding `SELECT ... FOR UPDATE` on the event row.
+      // When full, enqueue the participant in FIFO order on the waiting list (US20).
       const confirmedCount = await tx.countConfirmed();
       if (confirmedCount >= event.capacity) {
-        throw new EventFullError();
+        const position = await tx.nextWaitlistPosition();
+        if (existing !== null) {
+          return tx.reactivateAsWaitlisted(existing.id, position, currentTime);
+        }
+        return tx.createWaitlisted(userId, position, currentTime);
       }
 
       if (existing !== null) {

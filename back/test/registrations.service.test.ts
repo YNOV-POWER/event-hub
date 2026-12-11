@@ -3,7 +3,6 @@ import { EventCategory, EventStatus, RegistrationStatus } from "../generated/pri
 import { loadOpenApiDocument } from "../src/docs/openapi.js";
 import {
   AlreadyRegisteredError,
-  EventFullError,
   ForbiddenError,
   InvalidQueryParamError,
   NotFoundError,
@@ -40,6 +39,7 @@ import { RegistrationService } from "../src/modules/registrations/registration.s
 const ORGANIZER_ID = "00000000-0000-4000-8100-000000000001";
 const USER_A = "00000000-0000-4000-8100-000000000003";
 const USER_B = "00000000-0000-4000-8100-000000000004";
+const USER_C = "00000000-0000-4000-8100-000000000005";
 const EVENT_ID = "00000000-0000-4000-8200-000000000001";
 const FIXED_NOW = new Date("2026-12-04T10:00:00.000Z");
 
@@ -61,6 +61,12 @@ class InMemoryRegistrationRepository implements RegistrationRepository {
         Promise.resolve(
           this.rows.filter((r) => r.eventId === eventId && r.status === RegistrationStatus.CONFIRMED).length,
         ),
+      nextWaitlistPosition: () => {
+        const positions = this.rows
+          .filter((r) => r.eventId === eventId && r.status === RegistrationStatus.WAITLISTED && r.position !== null)
+          .map((r) => r.position!);
+        return Promise.resolve((positions.length > 0 ? Math.max(...positions) : 0) + 1);
+      },
       createConfirmed: (userId, now) => {
         const record: RegistrationRecord = {
           id: `00000000-0000-4000-8300-${String(this.seq++).padStart(12, "0")}`,
@@ -68,6 +74,21 @@ class InMemoryRegistrationRepository implements RegistrationRepository {
           userId,
           status: RegistrationStatus.CONFIRMED,
           position: null,
+          promotedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.rows.push(record);
+        return Promise.resolve(record);
+      },
+      createWaitlisted: (userId, position, now) => {
+        const record: RegistrationRecord = {
+          id: `00000000-0000-4000-8300-${String(this.seq++).padStart(12, "0")}`,
+          eventId,
+          userId,
+          status: RegistrationStatus.WAITLISTED,
+          position,
+          promotedAt: null,
           createdAt: now,
           updatedAt: now,
         };
@@ -81,6 +102,19 @@ class InMemoryRegistrationRepository implements RegistrationRepository {
         }
         record.status = RegistrationStatus.CONFIRMED;
         record.position = null;
+        record.promotedAt = null;
+        record.createdAt = now;
+        record.updatedAt = now;
+        return Promise.resolve({ ...record });
+      },
+      reactivateAsWaitlisted: (registrationId, position, now) => {
+        const record = this.rows.find((r) => r.id === registrationId);
+        if (record === undefined) {
+          return Promise.reject(new Error("Missing registration."));
+        }
+        record.status = RegistrationStatus.WAITLISTED;
+        record.position = position;
+        record.promotedAt = null;
         record.createdAt = now;
         record.updatedAt = now;
         return Promise.resolve({ ...record });
@@ -90,6 +124,7 @@ class InMemoryRegistrationRepository implements RegistrationRepository {
         if (record !== undefined) {
           record.status = RegistrationStatus.CANCELLED;
           record.position = null;
+          record.promotedAt = null;
           record.updatedAt = FIXED_NOW;
         }
         return Promise.resolve();
@@ -107,7 +142,7 @@ class InMemoryRegistrationRepository implements RegistrationRepository {
         eventId: r.eventId,
         status: r.status,
         position: r.position,
-        promotedAt: null,
+        promotedAt: r.promotedAt,
         createdAt: r.createdAt,
         event: {
           id: event.id,
@@ -194,7 +229,7 @@ function createPublishedEvent(overrides: Partial<LockedEventSnapshot> = {}) {
 }
 
 describe("RegistrationService (unit)", () => {
-  it("registers a participant, blocks duplicate (409) and enforces capacity (409 EVENT_FULL)", async () => {
+  it("registers a participant, blocks duplicate (409) and enqueues overflow in FIFO waitlist (US20)", async () => {
     const repo = new InMemoryRegistrationRepository();
     repo.events.set(EVENT_ID, createPublishedEvent({ capacity: 1 }));
     const service = new RegistrationService(repo, () => FIXED_NOW);
@@ -204,7 +239,16 @@ describe("RegistrationService (unit)", () => {
     expect(created.position).toBeNull();
 
     await expect(service.registerToEvent(EVENT_ID, USER_A)).rejects.toBeInstanceOf(AlreadyRegisteredError);
-    await expect(service.registerToEvent(EVENT_ID, USER_B)).rejects.toBeInstanceOf(EventFullError);
+
+    const wait1 = await service.registerToEvent(EVENT_ID, USER_B);
+    expect(wait1.status).toBe(RegistrationStatus.WAITLISTED);
+    expect(wait1.position).toBe(1);
+
+    await expect(service.registerToEvent(EVENT_ID, USER_B)).rejects.toBeInstanceOf(AlreadyRegisteredError);
+
+    const wait2 = await service.registerToEvent(EVENT_ID, USER_C);
+    expect(wait2.status).toBe(RegistrationStatus.WAITLISTED);
+    expect(wait2.position).toBe(2);
   });
 
   it("rejects an organizer trying to register on their own event with 403 FORBIDDEN", async () => {

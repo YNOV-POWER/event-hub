@@ -28,7 +28,9 @@ Validées au démarrage dans `src/config/env.ts` : le serveur refuse de démarre
 | `JWT_SECRET` | Secret de signature des jetons d'accès, 32 caractères minimum, sans valeur par défaut |
 | `CORS_ORIGIN` | Origines autorisées par CORS, séparées par des virgules (`http://localhost:3001,https://app.example.com`). Origines exactes uniquement (pas de `*`, de chemin ni de `/` final). Vide par défaut : aucun en-tête CORS, appels same-origin uniquement. `compose.yaml` met `http://localhost:3001` |
 | `AUTH_RATE_LIMIT_MAX` | Requêtes autorisées par IP et par fenêtre sur `POST /auth/login` (échecs uniquement) et `POST /auth/register` (défaut `10`) |
-| `AUTH_RATE_LIMIT_WINDOW_MS` | Durée de la fenêtre du rate limiting en millisecondes (défaut `900000`, 15 minutes) |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | Durée de la fenêtre du rate limiting auth en millisecondes (défaut `900000`, 15 minutes) |
+| `SENSITIVE_RATE_LIMIT_MAX` | Requêtes autorisées par utilisateur authentifié et par fenêtre sur les mutations sensibles (`registrations`, `organizer-role`, mutations `events`) (défaut `30`) |
+| `SENSITIVE_RATE_LIMIT_WINDOW_MS` | Durée de la fenêtre du rate limiting des routes sensibles en millisecondes (défaut `60000`, 1 minute) |
 | `TRUST_PROXY` | Nombre de reverse proxies devant l'API (défaut `0`). À renseigner derrière un proxy pour que le rate limiting lise l'IP cliente dans `X-Forwarded-For` au lieu de celle du proxy |
 
 `compose.yaml` ne fournit aucune valeur par défaut de `JWT_SECRET` : la définir dans le fichier `.env` à la racine (copié depuis `.env.example`, ignoré par Git), ou via une vraie variable d'environnement en production, jamais dans le dépôt. Changer le secret invalide tous les jetons déjà émis.
@@ -102,13 +104,14 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 | A1 | `POST /api/auth/register` | Crée un compte `PARTICIPANT` (US01). Ne connecte pas l'utilisateur |
 | A2 | `POST /api/auth/login` | Vérifie les identifiants et renvoie un jeton d'accès (US02) |
 | A3 | `GET /api/me` | Profil de l'utilisateur connecté (US02, US03). Jeton `Bearer` obligatoire |
+| — | `POST /api/me/organizer-role` | Attribution du rôle `ORGANIZER` en self-service (US22), idempotent, renvoie un nouveau jeton `Bearer` |
 | E4 | `POST /api/events` | Crée un événement en `DRAFT` (US05). Rôle `ORGANIZER`. Voir ci-dessous |
 | E3 | `GET /api/me/events` | Événements de l'organisateur connecté, passés inclus (US05). Rôle `ORGANIZER`. Voir ci-dessous |
-| E5 | `PATCH /api/events/{id}` | Modifie un événement (US07). Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
+| E5 | `PATCH /api/events/{id}` | Modifie un événement (US07) + déclenche le hook de notification `EventChangeNotifier` si date/lieu change sur un événement publié (US18). Rôle `ORGANIZER`, propriétaire |
 | E6 | `POST /api/events/{id}/publish` | Publie un brouillon (US06). Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
 | E7 | `POST /api/events/{id}/cancel` | Annule un événement et toutes ses inscriptions (US08, R7), de façon idempotente. Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
-| — | `POST /api/events/{id}/registrations` | Inscrit l'utilisateur connecté de façon atomique (`SELECT ... FOR UPDATE`). Refuse l'organisateur propriétaire (`403 FORBIDDEN`), un événement non publié ou commencé (`422 REGISTRATION_CLOSED`), un doublon (`409 ALREADY_REGISTERED`) ou un événement complet (`409 EVENT_FULL`) |
-| — | `DELETE /api/events/{id}/registrations/me` | Désinscription atomique et idempotente (`204`) |
+| — | `POST /api/events/{id}/registrations` | Inscrit l'utilisateur connecté de façon atomique (`SELECT ... FOR UPDATE`). Refuse l'organisateur propriétaire (`403 FORBIDDEN`), un événement non publié ou commencé (`422 REGISTRATION_CLOSED`) ou un doublon (`409 ALREADY_REGISTERED`) ; si complet, inscrit automatiquement en liste d'attente FIFO (`201 WAITLISTED`, US20) |
+| — | `DELETE /api/events/{id}/registrations/me` | Désinscription atomique et idempotente (`204`) avec promotion automatique FIFO du premier inscrit en liste d'attente (`promotedAt`, US21) |
 | — | `GET /api/me/registrations` | Liste paginée des inscriptions à venir et passées de l'utilisateur connecté (`page`, `pageSize`, `status`, `timeframe`) |
 | — | `GET /api/events/{id}/registrations` | Inscrits d'un événement (`displayName`, `email`, `status`, `position`, `createdAt`), paginés. Rôle `ORGANIZER`, propriétaire : `403` pour un autre organisateur (ou `404` si `DRAFT`), `403` pour un participant. Par défaut `CONFIRMED` et `WAITLISTED` |
 | — | `GET /api/events/{id}/registrations/export` | Mêmes règles, export CSV complet (`text/csv`, BOM UTF-8). Cellules commençant par `=`, `+`, `-`, `@`, tabulation ou retour chariot préfixées par `'` (anti-injection de formules) |
@@ -352,7 +355,7 @@ Choix et justification : `doc/adr/0002-securite-api.md`. Couvert par `test/secur
 |---|---|
 | En-têtes HTTP | `helmet` sur toutes les réponses : HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP `default-src 'none'; frame-ancestors 'none'` (CSP Helmet par défaut sur `/docs` pour Swagger UI). `X-Powered-By` désactivé |
 | CORS | Liste blanche `CORS_ORIGIN`, méthodes `GET POST PATCH DELETE`, en-têtes `Authorization` et `Content-Type`, pas de credentials (jeton Bearer, pas de cookie). Expose `X-Request-Id`, `Location`, `Retry-After`, `RateLimit*` |
-| Rate limiting | `express-rate-limit` par IP sur `POST /auth/login` (échecs seulement) et `POST /auth/register` : `429 TOO_MANY_REQUESTS` en Problem Details, avec `Retry-After` et `RateLimit-Policy`. Compteurs en mémoire, par instance |
+| Rate limiting | `express-rate-limit` par IP sur `POST /auth/login` (échecs seulement) et `POST /auth/register`, et par utilisateur authentifié sur les mutations sensibles (`registrations`, `me/organizer-role`, mutations `events` — US24) : `429 TOO_MANY_REQUESTS` en Problem Details, avec `Retry-After` et `RateLimit-Policy`. Compteurs en mémoire, par instance |
 | Taille des corps | `express.json({ limit: "64kb" })` : au-delà, `413 PAYLOAD_TOO_LARGE` |
 | Validation | Corps : schémas Zod stricts (champ inconnu refusé). Query : `400 INVALID_QUERY_PARAM`. Paramètre `{id}` non UUID : `404 NOT_FOUND`, sans requête en base |
 | SQL | Prisma uniquement ; `$queryRaw` toujours en template taggé (paramètres liés), recherche `ILIKE` échappée |

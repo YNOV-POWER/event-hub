@@ -15,8 +15,17 @@ export function createAuthRouter(controller: AuthController, limiters: AuthRateL
     return router;
 }
 
-export function createMeRouter(controller: AuthController, authenticate: RequestHandler): Router {
+export function createMeRouter(
+    controller: AuthController,
+    authenticate: RequestHandler,
+    organizerRoleLimiter?: RequestHandler,
+): Router {
     const router = Router();
     router.get("/", authenticate, controller.me);
+    if (organizerRoleLimiter !== undefined) {
+        router.post("/organizer-role", authenticate, organizerRoleLimiter, controller.grantOrganizerRole);
+    } else {
+        router.post("/organizer-role", authenticate, controller.grantOrganizerRole);
+    }
     return router;
 }

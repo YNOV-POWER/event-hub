@@ -5,12 +5,13 @@ API REST Node.js / Express 5, PostgreSQL 18 via Prisma 7. Tout tourne dans Docke
 ## Démarrer
 
 ```bash
+cp ../.env.example ../.env   # une fois, puis renseigner JWT_SECRET (openssl rand -base64 48)
 docker compose up -d --build
 docker compose exec back npm run db:seed
 ```
 
 - API : <http://localhost:3000/api>
-- Swagger UI : <http://localhost:3000/docs>
+- Swagger UI : <http://localhost:3000/docs> (désactivé quand `NODE_ENV=production`)
 - PostgreSQL : `localhost:5432` (utilisateur, mot de passe et base : `eventhub`, surchargeables via `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DB_PORT`, `BACK_PORT`)
 
 Au démarrage, le conteneur `back` applique les migrations (`prisma migrate deploy`) puis lance `tsx watch`. `src/`, `prisma/` et `openapi.yaml` sont montés depuis l'hôte : le serveur redémarre à chaque modification (le watcher fonctionne en polling, cf. `compose.yaml`). Après une sauvegarde, attendre le message `EventHub API listening on port 3000` avant de relancer une requête, sinon elle reste sans réponse pendant le redémarrage.
@@ -21,11 +22,16 @@ Validées au démarrage dans `src/config/env.ts` : le serveur refuse de démarre
 
 | Variable | Rôle |
 |---|---|
+| `NODE_ENV` | `development` (défaut), `test` ou `production`. En `production`, Swagger UI (`/docs`) n'est pas servi |
 | `PORT` | Port HTTP (défaut `3000`) |
 | `DATABASE_URL` | Chaîne de connexion PostgreSQL |
-| `JWT_SECRET` | Secret de signature des jetons d'accès, 32 caractères minimum |
+| `JWT_SECRET` | Secret de signature des jetons d'accès, 32 caractères minimum, sans valeur par défaut |
+| `CORS_ORIGIN` | Origines autorisées par CORS, séparées par des virgules (`http://localhost:3001,https://app.example.com`). Origines exactes uniquement (pas de `*`, de chemin ni de `/` final). Vide par défaut : aucun en-tête CORS, appels same-origin uniquement. `compose.yaml` met `http://localhost:3001` |
+| `AUTH_RATE_LIMIT_MAX` | Requêtes autorisées par IP et par fenêtre sur `POST /auth/login` (échecs uniquement) et `POST /auth/register` (défaut `10`) |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | Durée de la fenêtre du rate limiting en millisecondes (défaut `900000`, 15 minutes) |
+| `TRUST_PROXY` | Nombre de reverse proxies devant l'API (défaut `0`). À renseigner derrière un proxy pour que le rate limiting lise l'IP cliente dans `X-Forwarded-For` au lieu de celle du proxy |
 
-`compose.yaml` fournit une valeur par défaut de `JWT_SECRET` pour le développement uniquement. En production, la définir via une vraie variable d'environnement, jamais dans le dépôt. Changer le secret invalide tous les jetons déjà émis.
+`compose.yaml` ne fournit aucune valeur par défaut de `JWT_SECRET` : la définir dans le fichier `.env` à la racine (copié depuis `.env.example`, ignoré par Git), ou via une vraie variable d'environnement en production, jamais dans le dépôt. Changer le secret invalide tous les jetons déjà émis.
 
 ## Commandes utiles
 
@@ -49,11 +55,12 @@ src/
   server.ts               bootstrap HTTP, arrêt propre (SIGTERM/SIGINT)
   config/env.ts           variables d'environnement validées (Zod)
   lib/prisma.ts           PrismaClient + adapter pg
+  lib/uuid.ts             isUuid : un id non UUID ne peut pas exister (404 sans requête SQL)
   errors/app-error.ts     AppError, erreurs métier et codes du contrat (§5.1)
   http/
     problem-details.ts    construction des réponses RFC 9457
     parse-body.ts         validation d'un corps de requête avec un schéma Zod -> ValidationError (422), codes de champ du contrat
-    middlewares/          request-id, 404, gestionnaire d'erreurs
+    middlewares/          request-id, 404, gestionnaire d'erreurs, security (helmet, CORS, rate limiting)
   docs/openapi.ts         chargement de openapi.yaml pour Swagger UI
   modules/events/
     event.routes.ts       routes Express
@@ -321,6 +328,8 @@ Erreurs applicatives disponibles dans `src/errors/app-error.ts` :
 | Classe | Statut | Code |
 |---|---|---|
 | `NotFoundError` | 404 | `NOT_FOUND` |
+| `PayloadTooLargeError` | 413 | `PAYLOAD_TOO_LARGE` |
+| `TooManyRequestsError` | 429 | `TOO_MANY_REQUESTS` |
 | `InvalidQueryParamError` | 400 | `INVALID_QUERY_PARAM` |
 | `ValidationError` | 422 | `VALIDATION_FAILED` |
 | `EmailAlreadyUsedError` | 409 | `EMAIL_ALREADY_USED` |
@@ -334,6 +343,21 @@ Erreurs applicatives disponibles dans `src/errors/app-error.ts` :
 | `RegistrationClosedError` | 422 | `REGISTRATION_CLOSED` |
 
 Pour en ajouter une, déclarer son code dans `ErrorCode` puis créer une classe qui étend `AppError` : le gestionnaire d'erreurs la sérialise sans modification.
+
+## Sécurité
+
+Choix et justification : `doc/adr/0002-securite-api.md`. Couvert par `test/security.integration.test.ts`.
+
+| Mesure | Mise en œuvre |
+|---|---|
+| En-têtes HTTP | `helmet` sur toutes les réponses : HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP `default-src 'none'; frame-ancestors 'none'` (CSP Helmet par défaut sur `/docs` pour Swagger UI). `X-Powered-By` désactivé |
+| CORS | Liste blanche `CORS_ORIGIN`, méthodes `GET POST PATCH DELETE`, en-têtes `Authorization` et `Content-Type`, pas de credentials (jeton Bearer, pas de cookie). Expose `X-Request-Id`, `Location`, `Retry-After`, `RateLimit*` |
+| Rate limiting | `express-rate-limit` par IP sur `POST /auth/login` (échecs seulement) et `POST /auth/register` : `429 TOO_MANY_REQUESTS` en Problem Details, avec `Retry-After` et `RateLimit-Policy`. Compteurs en mémoire, par instance |
+| Taille des corps | `express.json({ limit: "64kb" })` : au-delà, `413 PAYLOAD_TOO_LARGE` |
+| Validation | Corps : schémas Zod stricts (champ inconnu refusé). Query : `400 INVALID_QUERY_PARAM`. Paramètre `{id}` non UUID : `404 NOT_FOUND`, sans requête en base |
+| SQL | Prisma uniquement ; `$queryRaw` toujours en template taggé (paramètres liés), recherche `ILIKE` échappée |
+| Contrôle d'accès | `requireAuth` (401) → `requireRole` (403) → propriété vérifiée dans le service (403, ou 404 pour un `DRAFT` d'autrui). Les routes « me » n'acceptent jamais d'identifiant d'utilisateur |
+| Erreurs | RFC 9457, sans stack ni SQL ; les 5xx sont journalisées côté serveur avec le `requestId` |
 
 ## Base de données
 

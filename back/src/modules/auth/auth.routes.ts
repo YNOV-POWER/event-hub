@@ -2,10 +2,16 @@ import { Router } from "express";
 import type { RequestHandler } from "express";
 import type { AuthController } from "./auth.controller.js";
 
-export function createAuthRouter(controller: AuthController): Router {
+/** Rate limiters mounted in front of the unauthenticated, brute-forceable routes (`429 TOO_MANY_REQUESTS`). */
+export interface AuthRateLimiters {
+    login: RequestHandler;
+    register: RequestHandler;
+}
+
+export function createAuthRouter(controller: AuthController, limiters: AuthRateLimiters): Router {
     const router = Router();
-    router.post("/register", controller.register);
-    router.post("/login", controller.login);
+    router.post("/register", limiters.register, controller.register);
+    router.post("/login", limiters.login, controller.login);
     return router;
 }
 

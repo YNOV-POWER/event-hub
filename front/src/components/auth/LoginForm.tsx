@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
+import { getApiErrorMessage } from "@/api/error-message";
 import type { ApiError } from "@/api/errors";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
@@ -69,9 +70,7 @@ export function LoginForm({
     <form noValidate className={styles.form} onSubmit={handleSubmit(onSubmit)}>
       {serverError ? (
         <Alert tone="danger">
-          {t(`errors.codes.${serverError.code}`, {
-            defaultValue: t("errors.genericDescription"),
-          })}
+          {getApiErrorMessage(serverError, t)}
         </Alert>
       ) : (
         notice

@@ -13,6 +13,7 @@ export interface ApiErrorOptions {
   instance?: string | undefined;
   requestId?: string | undefined;
   errors?: readonly ApiFieldError[] | undefined;
+  retryAfterSeconds?: number | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -50,6 +51,8 @@ function defaultCodeForStatus(status: number): string {
       return "NOT_FOUND";
     case 409:
       return "CONFLICT";
+    case 413:
+      return "PAYLOAD_TOO_LARGE";
     case 422:
       return "VALIDATION_FAILED";
     case 429:
@@ -57,6 +60,23 @@ function defaultCodeForStatus(status: number): string {
     default:
       return "INTERNAL_ERROR";
   }
+}
+
+/**
+ * Interprète l'en-tête `Retry-After` (RFC 9110 §10.2.3) : nombre de secondes ou date HTTP.
+ * Renvoie un nombre de secondes entier positif, ou `undefined` si l'en-tête est absent/invalide.
+ */
+export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number.parseInt(trimmed, 10);
+    return seconds > 0 ? seconds : undefined;
+  }
+  const date = Date.parse(trimmed);
+  if (Number.isNaN(date)) return undefined;
+  const seconds = Math.ceil((date - now) / 1000);
+  return seconds > 0 ? seconds : undefined;
 }
 
 /**
@@ -72,6 +92,8 @@ export class ApiError extends Error {
   readonly instance?: string | undefined;
   readonly requestId?: string | undefined;
   readonly errors: readonly ApiFieldError[];
+  /** Délai d'attente conseillé par le serveur (en-tête `Retry-After`, 429), en secondes. */
+  readonly retryAfterSeconds?: number | undefined;
 
   constructor(options: ApiErrorOptions) {
     super(options.detail || options.title || options.code);
@@ -84,6 +106,7 @@ export class ApiError extends Error {
     this.instance = options.instance;
     this.requestId = options.requestId;
     this.errors = options.errors ?? [];
+    this.retryAfterSeconds = options.retryAfterSeconds;
   }
 
   static fromHttpBody(status: number, body: unknown, headerRequestId?: string | null): ApiError {

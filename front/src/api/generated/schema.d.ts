@@ -195,6 +195,27 @@ export interface components {
             id: string;
             displayName: string;
         };
+        /**
+         * @example {
+         *       "id": "00000000-0000-4000-8200-000000000001",
+         *       "title": "TypeScript Workshop",
+         *       "description": "Hands-on session: strict typing, generics and narrowing on a real codebase.",
+         *       "category": "WORKSHOP",
+         *       "location": "Hub Central, 12 rue de la République, Lyon",
+         *       "startsAt": "2026-12-10T17:00:00.000Z",
+         *       "endsAt": "2026-12-10T20:00:00.000Z",
+         *       "capacity": 30,
+         *       "confirmedCount": 18,
+         *       "remainingSeats": 12,
+         *       "status": "PUBLISHED",
+         *       "organizer": {
+         *         "id": "00000000-0000-4000-8100-000000000001",
+         *         "displayName": "Grace"
+         *       },
+         *       "createdAt": "2026-11-16T09:05:00.000Z",
+         *       "updatedAt": "2026-11-16T09:05:00.000Z"
+         *     }
+         */
         Event: {
             /** Format: uuid */
             id: string;
@@ -237,6 +258,15 @@ export interface components {
             email: string;
             notes?: string;
         };
+        /**
+         * @example {
+         *       "id": "00000000-0000-4000-8300-000000000099",
+         *       "eventId": "00000000-0000-4000-8200-000000000001",
+         *       "status": "CONFIRMED",
+         *       "position": null,
+         *       "createdAt": "2026-11-23T14:30:00.000Z"
+         *     }
+         */
         Registration: {
             /** Format: uuid */
             id: string;
@@ -288,6 +318,15 @@ export interface components {
             password: string;
             displayName: string;
         };
+        /**
+         * @example {
+         *       "id": "00000000-0000-4000-8100-000000000099",
+         *       "email": "ada@example.com",
+         *       "displayName": "Ada",
+         *       "role": "PARTICIPANT",
+         *       "createdAt": "2026-11-23T14:30:00.000Z"
+         *     }
+         */
         User: {
             /** Format: uuid */
             id: string;
@@ -307,7 +346,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        ErrorCode: "MALFORMED_REQUEST" | "INVALID_QUERY_PARAM" | "UNAUTHENTICATED" | "INVALID_CREDENTIALS" | "FORBIDDEN" | "NOT_FOUND" | "EMAIL_ALREADY_USED" | "INVALID_STATE_TRANSITION" | "EVENT_NOT_EDITABLE" | "CAPACITY_BELOW_CONFIRMED" | "ALREADY_REGISTERED" | "EVENT_FULL" | "REGISTRATION_CLOSED" | "VALIDATION_FAILED" | "TOO_MANY_REQUESTS" | "INTERNAL_ERROR";
+        ErrorCode: "MALFORMED_REQUEST" | "INVALID_QUERY_PARAM" | "UNAUTHENTICATED" | "INVALID_CREDENTIALS" | "FORBIDDEN" | "NOT_FOUND" | "EMAIL_ALREADY_USED" | "INVALID_STATE_TRANSITION" | "EVENT_NOT_EDITABLE" | "CAPACITY_BELOW_CONFIRMED" | "ALREADY_REGISTERED" | "EVENT_FULL" | "REGISTRATION_CLOSED" | "VALIDATION_FAILED" | "TOO_MANY_REQUESTS" | "PAYLOAD_TOO_LARGE" | "INTERNAL_ERROR";
         Problem: {
             /** Format: uri-reference */
             type: string;
@@ -328,6 +367,24 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/invalid-query-param",
+                 *       "title": "Invalid query parameter",
+                 *       "status": 400,
+                 *       "detail": "One or more query parameters are invalid.",
+                 *       "instance": "/api/events",
+                 *       "code": "INVALID_QUERY_PARAM",
+                 *       "requestId": "req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b",
+                 *       "errors": [
+                 *         {
+                 *           "field": "pageSize",
+                 *           "code": "MAX_VALUE",
+                 *           "message": "pageSize must be <= 100."
+                 *         }
+                 *       ]
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -337,6 +394,17 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/unauthenticated",
+                 *       "title": "Authentication required",
+                 *       "status": 401,
+                 *       "detail": "A valid bearer token is required.",
+                 *       "instance": "/api/events/00000000-0000-4000-8200-000000000001/registrations",
+                 *       "code": "UNAUTHENTICATED",
+                 *       "requestId": "req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b"
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -346,6 +414,17 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/not-found",
+                 *       "title": "Resource not found",
+                 *       "status": 404,
+                 *       "detail": "Event not found.",
+                 *       "instance": "/api/events/00000000-0000-4000-8200-000000000010",
+                 *       "code": "NOT_FOUND",
+                 *       "requestId": "req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b"
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -355,6 +434,17 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/forbidden",
+                 *       "title": "Forbidden",
+                 *       "status": 403,
+                 *       "detail": "Organizer role required.",
+                 *       "instance": "/api/me/events",
+                 *       "code": "FORBIDDEN",
+                 *       "requestId": "req_forbidden_01"
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -364,6 +454,17 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/invalid-state-transition",
+                 *       "title": "Invalid state transition",
+                 *       "status": 409,
+                 *       "detail": "Only DRAFT events can be published.",
+                 *       "instance": "/api/events/00000000-0000-4000-8200-000000000001/publish",
+                 *       "code": "INVALID_STATE_TRANSITION",
+                 *       "requestId": "req_invalid_state_01"
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -373,6 +474,24 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/validation-failed",
+                 *       "title": "Validation failed",
+                 *       "status": 422,
+                 *       "detail": "Event cannot be published with a past start date.",
+                 *       "instance": "/api/events/00000000-0000-4000-8200-000000000014/publish",
+                 *       "code": "VALIDATION_FAILED",
+                 *       "requestId": "req_publish_422_01",
+                 *       "errors": [
+                 *         {
+                 *           "field": "startsAt",
+                 *           "code": "PAST_DATE",
+                 *           "message": "startsAt must be in the future."
+                 *         }
+                 *       ]
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -400,6 +519,17 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/email-already-used",
+                 *       "title": "Email already used",
+                 *       "status": 409,
+                 *       "detail": "An account with this email already exists.",
+                 *       "instance": "/api/auth/register",
+                 *       "code": "EMAIL_ALREADY_USED",
+                 *       "requestId": "req_email_used_01"
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -409,6 +539,24 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/validation-failed",
+                 *       "title": "Validation failed",
+                 *       "status": 422,
+                 *       "detail": "Request validation failed.",
+                 *       "instance": "/api/auth/register",
+                 *       "code": "VALIDATION_FAILED",
+                 *       "requestId": "req_val_auth_01",
+                 *       "errors": [
+                 *         {
+                 *           "field": "password",
+                 *           "code": "MIN_LENGTH",
+                 *           "message": "password must contain at least 12 characters."
+                 *         }
+                 *       ]
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -418,6 +566,17 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "type": "/problems/internal-error",
+                 *       "title": "Internal server error",
+                 *       "status": 500,
+                 *       "detail": "An unexpected error occurred.",
+                 *       "instance": "/api/events",
+                 *       "code": "INTERNAL_ERROR",
+                 *       "requestId": "req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b"
+                 *     }
+                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -473,6 +632,75 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8200-000000000001",
+                     *           "title": "TypeScript Workshop",
+                     *           "description": "Hands-on session: strict typing, generics and narrowing on a real codebase.",
+                     *           "category": "WORKSHOP",
+                     *           "location": "Hub Central, 12 rue de la République, Lyon",
+                     *           "startsAt": "2026-12-10T17:00:00.000Z",
+                     *           "endsAt": "2026-12-10T20:00:00.000Z",
+                     *           "capacity": 30,
+                     *           "confirmedCount": 18,
+                     *           "remainingSeats": 12,
+                     *           "status": "PUBLISHED",
+                     *           "organizer": {
+                     *             "id": "00000000-0000-4000-8100-000000000001",
+                     *             "displayName": "Grace"
+                     *           },
+                     *           "createdAt": "2026-11-16T09:05:00.000Z",
+                     *           "updatedAt": "2026-11-16T09:05:00.000Z"
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8200-000000000003",
+                     *           "title": "Jazz au parc",
+                     *           "description": "Trio acoustique en plein air. Places limitées.",
+                     *           "category": "CONCERT",
+                     *           "location": "Kiosque du parc, Lyon 6e",
+                     *           "startsAt": "2026-12-12T19:00:00.000Z",
+                     *           "endsAt": "2026-12-12T21:00:00.000Z",
+                     *           "capacity": 3,
+                     *           "confirmedCount": 3,
+                     *           "remainingSeats": 0,
+                     *           "status": "PUBLISHED",
+                     *           "organizer": {
+                     *             "id": "00000000-0000-4000-8100-000000000002",
+                     *             "displayName": "Alan"
+                     *           },
+                     *           "createdAt": "2026-11-16T09:05:00.000Z",
+                     *           "updatedAt": "2026-11-16T09:05:00.000Z"
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8200-000000000002",
+                     *           "title": "Conférence Web & Accessibilité",
+                     *           "description": "Une journée de talks sur le RGAA, les lecteurs d'écran et le design inclusif.",
+                     *           "category": "CONFERENCE",
+                     *           "location": "Centre des congrès, Lyon 6e",
+                     *           "startsAt": "2026-12-15T08:00:00.000Z",
+                     *           "endsAt": "2026-12-15T16:00:00.000Z",
+                     *           "capacity": 200,
+                     *           "confirmedCount": 197,
+                     *           "remainingSeats": 3,
+                     *           "status": "PUBLISHED",
+                     *           "organizer": {
+                     *             "id": "00000000-0000-4000-8100-000000000001",
+                     *             "displayName": "Grace"
+                     *           },
+                     *           "createdAt": "2026-11-16T09:05:00.000Z",
+                     *           "updatedAt": "2026-11-16T09:05:00.000Z"
+                     *         }
+                     *       ],
+                     *       "meta": {
+                     *         "page": 1,
+                     *         "pageSize": 20,
+                     *         "totalItems": 3,
+                     *         "totalPages": 1
+                     *       }
+                     *     }
+                     */
                     "application/json": components["schemas"]["EventListResponse"];
                 };
             };
@@ -530,6 +758,98 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8200-000000000014",
+                     *           "title": "Conférence Accessibilité Web",
+                     *           "description": "Bonnes pratiques WCAG 2.2 AA, navigation clavier et lecteurs d'écran.",
+                     *           "category": "CONFERENCE",
+                     *           "location": "Amphithéâtre Ynov, Lyon 7e",
+                     *           "startsAt": "2026-12-15T08:00:00.000Z",
+                     *           "endsAt": "2026-12-15T12:00:00.000Z",
+                     *           "capacity": 50,
+                     *           "confirmedCount": 0,
+                     *           "remainingSeats": 50,
+                     *           "waitlistCount": 0,
+                     *           "status": "DRAFT",
+                     *           "organizer": {
+                     *             "id": "00000000-0000-4000-8100-000000000001",
+                     *             "displayName": "Grace"
+                     *           },
+                     *           "createdAt": "2026-11-24T10:00:00.000Z",
+                     *           "updatedAt": "2026-11-24T10:00:00.000Z"
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8200-000000000001",
+                     *           "title": "TypeScript Workshop",
+                     *           "description": "Hands-on session: strict typing, generics and narrowing on a real codebase.",
+                     *           "category": "WORKSHOP",
+                     *           "location": "Hub Central, 12 rue de la République, Lyon",
+                     *           "startsAt": "2026-12-10T18:00:00.000Z",
+                     *           "endsAt": "2026-12-10T21:00:00.000Z",
+                     *           "capacity": 30,
+                     *           "confirmedCount": 18,
+                     *           "remainingSeats": 12,
+                     *           "waitlistCount": 4,
+                     *           "status": "PUBLISHED",
+                     *           "organizer": {
+                     *             "id": "00000000-0000-4000-8100-000000000001",
+                     *             "displayName": "Grace"
+                     *           },
+                     *           "createdAt": "2026-11-16T09:05:00.000Z",
+                     *           "updatedAt": "2026-11-16T09:05:00.000Z"
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8200-000000000005",
+                     *           "title": "Meetup Node.js Lyon",
+                     *           "description": "Deux talks courts puis échanges autour d'un verre.",
+                     *           "category": "OTHER",
+                     *           "location": "Espace coworking, Lyon 7e",
+                     *           "startsAt": "2026-12-18T17:30:00.000Z",
+                     *           "endsAt": "2026-12-18T20:00:00.000Z",
+                     *           "capacity": 50,
+                     *           "confirmedCount": 5,
+                     *           "remainingSeats": 45,
+                     *           "waitlistCount": 0,
+                     *           "status": "PUBLISHED",
+                     *           "organizer": {
+                     *             "id": "00000000-0000-4000-8100-000000000001",
+                     *             "displayName": "Grace"
+                     *           },
+                     *           "createdAt": "2026-11-16T09:05:00.000Z",
+                     *           "updatedAt": "2026-11-16T09:05:00.000Z"
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8200-000000000015",
+                     *           "title": "Atelier Figma",
+                     *           "description": "Atelier annulé.",
+                     *           "category": "WORKSHOP",
+                     *           "location": "Campus Ynov, Lyon",
+                     *           "startsAt": "2026-09-14T12:00:00.000Z",
+                     *           "endsAt": "2026-09-14T15:00:00.000Z",
+                     *           "capacity": 20,
+                     *           "confirmedCount": 0,
+                     *           "remainingSeats": 20,
+                     *           "waitlistCount": 0,
+                     *           "status": "CANCELLED",
+                     *           "organizer": {
+                     *             "id": "00000000-0000-4000-8100-000000000001",
+                     *             "displayName": "Grace"
+                     *           },
+                     *           "createdAt": "2026-09-01T09:00:00.000Z",
+                     *           "updatedAt": "2026-09-10T09:00:00.000Z"
+                     *         }
+                     *       ],
+                     *       "meta": {
+                     *         "page": 1,
+                     *         "pageSize": 10,
+                     *         "totalItems": 4,
+                     *         "totalPages": 1
+                     *       }
+                     *     }
+                     */
                     "application/json": components["schemas"]["EventListResponse"];
                 };
             };
@@ -703,6 +1023,102 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "00000000-0000-4000-8300-000000000001",
+                     *           "eventId": "00000000-0000-4000-8200-000000000001",
+                     *           "status": "CONFIRMED",
+                     *           "position": null,
+                     *           "promotedAt": null,
+                     *           "createdAt": "2026-11-18T10:00:00.000Z",
+                     *           "event": {
+                     *             "id": "00000000-0000-4000-8200-000000000001",
+                     *             "title": "TypeScript Workshop",
+                     *             "description": "Hands-on session: strict typing, generics and narrowing on a real codebase.",
+                     *             "category": "WORKSHOP",
+                     *             "location": "Hub Central, Lyon",
+                     *             "startsAt": "2026-12-10T18:00:00.000Z",
+                     *             "endsAt": "2026-12-10T21:00:00.000Z",
+                     *             "status": "PUBLISHED"
+                     *           }
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8300-000000000003",
+                     *           "eventId": "00000000-0000-4000-8200-000000000003",
+                     *           "status": "CONFIRMED",
+                     *           "position": null,
+                     *           "promotedAt": "2026-11-24T16:20:00.000Z",
+                     *           "createdAt": "2026-11-19T09:15:00.000Z",
+                     *           "event": {
+                     *             "id": "00000000-0000-4000-8200-000000000003",
+                     *             "title": "Jazz au parc",
+                     *             "description": "Trio acoustique en plein air. Places limitées.",
+                     *             "category": "CONCERT",
+                     *             "location": "Kiosque du parc, Lyon 6e",
+                     *             "startsAt": "2026-12-12T19:30:00.000Z",
+                     *             "endsAt": "2026-12-12T22:30:00.000Z",
+                     *             "status": "PUBLISHED"
+                     *           }
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8300-000000000006",
+                     *           "eventId": "00000000-0000-4000-8200-000000000002",
+                     *           "status": "WAITLISTED",
+                     *           "position": 3,
+                     *           "promotedAt": null,
+                     *           "createdAt": "2026-11-20T14:00:00.000Z",
+                     *           "event": {
+                     *             "id": "00000000-0000-4000-8200-000000000002",
+                     *             "title": "Conférence Web & Accessibilité",
+                     *             "description": "Une journée de talks sur le RGAA, les lecteurs d'écran et le design inclusif.",
+                     *             "category": "CONFERENCE",
+                     *             "location": "Centre des congrès, Lyon 6e",
+                     *             "startsAt": "2026-12-15T08:00:00.000Z",
+                     *             "endsAt": "2026-12-15T16:00:00.000Z",
+                     *             "status": "PUBLISHED"
+                     *           }
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8300-000000000010",
+                     *           "eventId": "00000000-0000-4000-8200-000000000013",
+                     *           "status": "CONFIRMED",
+                     *           "position": null,
+                     *           "promotedAt": null,
+                     *           "createdAt": "2026-09-20T12:00:00.000Z",
+                     *           "event": {
+                     *             "id": "00000000-0000-4000-8200-000000000013",
+                     *             "title": "Retour d'expérience Kubernetes",
+                     *             "description": "Événement passé.",
+                     *             "category": "CONFERENCE",
+                     *             "location": "Centre des congrès, Lyon 6e",
+                     *             "startsAt": "2026-10-02T16:30:00.000Z",
+                     *             "endsAt": "2026-10-02T19:30:00.000Z",
+                     *             "status": "PUBLISHED"
+                     *           }
+                     *         },
+                     *         {
+                     *           "id": "00000000-0000-4000-8300-000000000009",
+                     *           "eventId": "00000000-0000-4000-8200-000000000012",
+                     *           "status": "CANCELLED",
+                     *           "position": null,
+                     *           "promotedAt": null,
+                     *           "createdAt": "2026-09-01T10:00:00.000Z",
+                     *           "event": {
+                     *             "id": "00000000-0000-4000-8200-000000000012",
+                     *             "title": "Concert d'hiver",
+                     *             "description": "Annulé pour raisons techniques.",
+                     *             "category": "CONCERT",
+                     *             "location": "Salle des fêtes, Villeurbanne",
+                     *             "startsAt": "2026-09-14T12:00:00.000Z",
+                     *             "endsAt": "2026-09-14T14:00:00.000Z",
+                     *             "status": "CANCELLED"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
                     "application/json": components["schemas"]["MyRegistrationsResponse"];
                 };
             };

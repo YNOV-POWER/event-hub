@@ -18,7 +18,7 @@ const PROTECTED_PAGE_LABELS = new Map([
 
 function LoginContent() {
   const { t } = useTranslation();
-  const { signInDemo } = useAuth();
+  const { signInDemo, sessionExpired, clearSessionExpired } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -28,7 +28,9 @@ function LoginContent() {
   const demoRole = searchParams.get("mock") === "organizer" ? "ORGANIZER" : "PARTICIPANT";
 
   let notice = null;
-  if (searchParams.get("registered") === "1") {
+  if (sessionExpired) {
+    notice = <Alert tone="warning">{t("login.sessionExpiredBanner")}</Alert>;
+  } else if (searchParams.get("registered") === "1") {
     notice = <Alert tone="success">{t("login.accountCreatedBanner")}</Alert>;
   } else if (next) {
     notice = (
@@ -45,6 +47,7 @@ function LoginContent() {
       <LoginForm
         notice={notice}
         onSubmit={() => {
+          clearSessionExpired();
           signInDemo(demoRole);
           router.push(redirectPath);
         }}

@@ -290,7 +290,8 @@ Règles :
 | 409 | `EVENT_NOT_EDITABLE` | Modification d'un événement annulé |
 | 409 | `CAPACITY_BELOW_CONFIRMED` | Capacité inférieure aux inscrits confirmés (R6) |
 | 422 | `VALIDATION_FAILED` | Données invalides (détail dans `details`) |
-| 429 | `TOO_MANY_REQUESTS` | Réservé (US24) |
+| 413 | `PAYLOAD_TOO_LARGE` | Corps JSON supérieur à 64 Ko (US17) |
+| 429 | `TOO_MANY_REQUESTS` | Trop de tentatives sur `POST /auth/login` et `/auth/register` ; en-tête `Retry-After` (secondes) |
 | 500 | `INTERNAL_ERROR` | Erreur serveur non prévue |
 
 Codes réservés au Sprint 2 : `409 ALREADY_REGISTERED`, `409 EVENT_FULL`, `422 REGISTRATION_CLOSED` (cohérent avec la convention du backlog : 409 déjà inscrit ou complet, 422 événement non ouvert).

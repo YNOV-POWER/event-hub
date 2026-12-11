@@ -162,6 +162,7 @@
     "title": "Se connecter",
     "subtitle": "Heureux de vous revoir !",
     "accountCreatedBanner": "Compte créé. Vous pouvez vous connecter.",
+    "sessionExpiredBanner": "Votre session a expiré. Reconnectez-vous pour continuer.",
     "redirectNotice": "Connectez-vous pour accéder à « {{page}} ».",
     "redirectNoticeGeneric": "Connectez-vous pour accéder à la page demandée.",
     "emailLabel": "Email",
@@ -182,6 +183,8 @@
     "requestId": "Identifiant de requête : {{id}}",
     "genericTitle": "Une erreur est survenue",
     "genericDescription": "Impossible de traiter votre demande pour le moment. Veuillez réessayer.",
+    "retryAfter_one": "Nouvel essai possible dans {{count}} seconde.",
+    "retryAfter_other": "Nouvel essai possible dans {{count}} secondes.",
     "networkTitle": "Connexion impossible",
     "networkDescription": "Le serveur EventHub est injoignable. Vérifiez votre connexion ou que l'API est démarrée.",
     "timeoutTitle": "Délai d'attente dépassé",
@@ -208,6 +211,7 @@
       "CAPACITY_BELOW_CONFIRMED": "La capacité ne peut pas être inférieure au nombre d'inscrits confirmés.",
       "VALIDATION_FAILED": "Certains champs du formulaire sont invalides. Vérifiez les erreurs ci-dessous.",
       "TOO_MANY_REQUESTS": "Trop de requêtes effectuées. Merci de patienter avant de réessayer.",
+      "PAYLOAD_TOO_LARGE": "Les données envoyées sont trop volumineuses. Réduisez la taille des champs puis réessayez.",
       "INTERNAL_ERROR": "Une erreur technique inattendue est survenue côté serveur."
     }
   },

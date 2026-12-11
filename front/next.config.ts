@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { buildSecurityHeaders } from "./src/security/headers";
 
 /**
  * Proxy de développement permettant de basculer sans changement de code applicatif :
@@ -19,6 +20,18 @@ const apiMockBase = (process.env["API_MOCK_BASE"] ?? "http://127.0.0.1:4010").re
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: buildSecurityHeaders({
+          isDev: process.env.NODE_ENV === "development",
+          apiBaseUrl: process.env["NEXT_PUBLIC_API_BASE_URL"],
+        }),
+      },
+    ];
+  },
   async rewrites() {
     return [
       // Routes Sprint 2 / Organisateur / Auth non encore exposées côté Back réel -> Prism

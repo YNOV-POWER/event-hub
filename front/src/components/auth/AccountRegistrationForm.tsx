@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { StrengthMeter } from "@/components/ui/StrengthMeter";
 import styles from "./AuthForm.module.css";
+import { getApiErrorMessage } from "@/api/error-message";
 
 const KNOWN_FIELDS = new Set<keyof RegisterAccountDto>([
   "displayName",
@@ -96,7 +97,7 @@ export function AccountRegistrationForm({
   const isEmailConflict =
     serverError?.status === 409 && serverError.code === "EMAIL_ALREADY_USED";
   const bannerMessage = serverError
-    ? t(`errors.codes.${serverError.code}`, { defaultValue: t("errors.genericDescription") })
+    ? getApiErrorMessage(serverError, t)
     : null;
 
   return (

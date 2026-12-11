@@ -103,6 +103,8 @@ export class RegistrationService {
 
   /**
    * Cancels the caller's registration idempotently and frees the seat atomically.
+   * When a CONFIRMED participant cancels on an open PUBLISHED event, promotes the first WAITLISTED
+   * participant in FIFO order inside the same transaction (US21) and keeps waitlist positions contiguous.
    */
   async cancelMyRegistration(eventId: string, userId: string): Promise<void> {
     await this.registrations.withLockedEvent(eventId, async (event, tx) => {
@@ -115,7 +117,34 @@ export class RegistrationService {
         return;
       }
 
+      const wasConfirmed = existing.status === RegistrationStatus.CONFIRMED;
+      const removedPosition = existing.position;
+
       await tx.cancel(existing.id);
+
+      if (wasConfirmed) {
+        const currentTime = this.now();
+        const isOpenForPromotion =
+          event.status === EventStatus.PUBLISHED &&
+          event.startsAt > currentTime &&
+          event.endsAt > currentTime;
+
+        if (isOpenForPromotion && (await tx.countConfirmed()) < event.capacity) {
+          const next = await tx.findNextWaitlisted();
+          if (next !== null) {
+            const promotedPosition = next.position;
+            await tx.promoteToConfirmed(next.id, currentTime);
+            if (promotedPosition !== null) {
+              await tx.shiftWaitlistAfter(promotedPosition);
+            }
+          }
+        }
+        return;
+      }
+
+      if (removedPosition !== null) {
+        await tx.shiftWaitlistAfter(removedPosition);
+      }
     });
   }
 

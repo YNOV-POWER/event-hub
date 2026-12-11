@@ -27,6 +27,9 @@ export interface EventRegistrationTx {
     position: number,
     now: Date,
   ): Promise<RegistrationRecord>;
+  findNextWaitlisted(): Promise<RegistrationRecord | null>;
+  promoteToConfirmed(registrationId: string, promotedAt: Date): Promise<RegistrationRecord>;
+  shiftWaitlistAfter(removedPosition: number): Promise<void>;
   cancel(registrationId: string): Promise<void>;
 }
 
@@ -185,6 +188,10 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
           Promise.reject(new Error("Cannot reactivate registration without a valid event.")),
         reactivateAsWaitlisted: () =>
           Promise.reject(new Error("Cannot reactivate waitlisted registration without a valid event.")),
+        findNextWaitlisted: () => Promise.resolve(null),
+        promoteToConfirmed: () =>
+          Promise.reject(new Error("Cannot promote registration without a valid event.")),
+        shiftWaitlistAfter: () => Promise.resolve(),
         cancel: () => Promise.resolve(),
       };
       return work(null, noopTx);
@@ -301,6 +308,32 @@ export class PrismaRegistrationRepository implements RegistrationRepository {
               createdAt: now,
             },
           }),
+        findNextWaitlisted: () =>
+          prismaTx.registration.findFirst({
+            where: { eventId, status: RegistrationStatus.WAITLISTED },
+            orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+          }),
+        promoteToConfirmed: (registrationId, promotedAt) =>
+          prismaTx.registration.update({
+            where: { id: registrationId },
+            data: {
+              status: RegistrationStatus.CONFIRMED,
+              position: null,
+              promotedAt,
+            },
+          }),
+        shiftWaitlistAfter: async (removedPosition) => {
+          await prismaTx.registration.updateMany({
+            where: {
+              eventId,
+              status: RegistrationStatus.WAITLISTED,
+              position: { gt: removedPosition },
+            },
+            data: {
+              position: { decrement: 1 },
+            },
+          });
+        },
         cancel: async (registrationId) => {
           await prismaTx.registration.update({
             where: { id: registrationId },

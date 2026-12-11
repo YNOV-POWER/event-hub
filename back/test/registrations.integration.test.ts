@@ -503,6 +503,73 @@ describe("Registrations API & Concurrency Guarantee (PostgreSQL integration)", (
     expect(rowsInDb).toBe(1);
   });
 
+  it("auto-promotes the first waitlisted user in FIFO order on cancellation and exposes promotedAt (US21)", async () => {
+    // At this point `openEventId` (capacity 2) has Alice and Bob CONFIRMED.
+    const bobToken = await signToken(bobId);
+    const wait1UserId = concurrentUserIds[1]!;
+    const wait2UserId = concurrentUserIds[2]!;
+    const wait3UserId = concurrentUserIds[3]!;
+    const wait1Token = await signToken(wait1UserId);
+    const wait2Token = await signToken(wait2UserId);
+    const wait3Token = await signToken(wait3UserId);
+
+    const w1 = await requestJson<RegistrationBody>(`/events/${openEventId}/registrations`, {
+      method: "POST",
+      token: wait1Token,
+    });
+    const w2 = await requestJson<RegistrationBody>(`/events/${openEventId}/registrations`, {
+      method: "POST",
+      token: wait2Token,
+    });
+    const w3 = await requestJson<RegistrationBody>(`/events/${openEventId}/registrations`, {
+      method: "POST",
+      token: wait3Token,
+    });
+    expect(w1.body.data).toMatchObject({ status: RegistrationStatus.WAITLISTED, position: 1 });
+    expect(w2.body.data).toMatchObject({ status: RegistrationStatus.WAITLISTED, position: 2 });
+    expect(w3.body.data).toMatchObject({ status: RegistrationStatus.WAITLISTED, position: 3 });
+
+    // Waitlisted #2 cancels -> #3 shifts from 3 to 2, #1 stays at 1
+    const cancelW2 = await requestJson<undefined>(`/events/${openEventId}/registrations/me`, {
+      method: "DELETE",
+      token: wait2Token,
+    });
+    expect(cancelW2.status).toBe(204);
+
+    const w3RowAfterW2Cancel = await prisma.registration.findUniqueOrThrow({
+      where: { eventId_userId: { eventId: openEventId, userId: wait3UserId } },
+    });
+    expect(w3RowAfterW2Cancel.position).toBe(2);
+
+    // Bob (CONFIRMED) cancels -> wait1 (#1) is automatically promoted to CONFIRMED with promotedAt set,
+    // wait3 shifts from 2 to 1, and confirmedCount remains 2.
+    const cancelBob = await requestJson<undefined>(`/events/${openEventId}/registrations/me`, {
+      method: "DELETE",
+      token: bobToken,
+    });
+    expect(cancelBob.status).toBe(204);
+
+    const wait1Mine = await requestJson<MyRegistrationsBody>("/me/registrations", {
+      token: wait1Token,
+    });
+    expect(wait1Mine.status).toBe(200);
+    const promotedItem = wait1Mine.body.data.find((item) => item.eventId === openEventId);
+    expect(promotedItem).toBeDefined();
+    expect(promotedItem?.status).toBe(RegistrationStatus.CONFIRMED);
+    expect(promotedItem?.position).toBeNull();
+    expect(promotedItem?.promotedAt).not.toBeNull();
+
+    const w3RowAfterPromotion = await prisma.registration.findUniqueOrThrow({
+      where: { eventId_userId: { eventId: openEventId, userId: wait3UserId } },
+    });
+    expect(w3RowAfterPromotion.status).toBe(RegistrationStatus.WAITLISTED);
+    expect(w3RowAfterPromotion.position).toBe(1);
+
+    const detail = await requestJson<EventDetailBody>(`/events/${openEventId}`);
+    expect(detail.body.data.confirmedCount).toBe(2);
+    expect(detail.body.data.remainingSeats).toBe(0);
+  });
+
   it("returns upcoming and past registrations for the connected user only, with pagination and filters", async () => {
     // Seed a historical registration on `pastEventId` directly in DB for Alice
     await prisma.registration.create({

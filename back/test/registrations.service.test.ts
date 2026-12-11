@@ -119,6 +119,36 @@ class InMemoryRegistrationRepository implements RegistrationRepository {
         record.updatedAt = now;
         return Promise.resolve({ ...record });
       },
+      findNextWaitlisted: () => {
+        const waitlisted = this.rows
+          .filter((r) => r.eventId === eventId && r.status === RegistrationStatus.WAITLISTED)
+          .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity));
+        return Promise.resolve(waitlisted[0] ?? null);
+      },
+      promoteToConfirmed: (registrationId, promotedAt) => {
+        const record = this.rows.find((r) => r.id === registrationId);
+        if (record === undefined) {
+          return Promise.reject(new Error("Missing registration."));
+        }
+        record.status = RegistrationStatus.CONFIRMED;
+        record.position = null;
+        record.promotedAt = promotedAt;
+        record.updatedAt = promotedAt;
+        return Promise.resolve({ ...record });
+      },
+      shiftWaitlistAfter: (removedPosition) => {
+        for (const r of this.rows) {
+          if (
+            r.eventId === eventId &&
+            r.status === RegistrationStatus.WAITLISTED &&
+            r.position !== null &&
+            r.position > removedPosition
+          ) {
+            r.position -= 1;
+          }
+        }
+        return Promise.resolve();
+      },
       cancel: (registrationId) => {
         const record = this.rows.find((r) => r.id === registrationId);
         if (record !== undefined) {
@@ -291,6 +321,72 @@ describe("RegistrationService (unit)", () => {
     const reactivated = await service.registerToEvent(EVENT_ID, USER_A);
     expect(reactivated.status).toBe(RegistrationStatus.CONFIRMED);
     expect(repo.rows).toHaveLength(1);
+  });
+
+  it("promotes the first waitlisted user atomically when a confirmed seat is freed and shifts remaining positions (US21)", async () => {
+    const repo = new InMemoryRegistrationRepository();
+    repo.events.set(EVENT_ID, createPublishedEvent({ capacity: 1 }));
+    const service = new RegistrationService(repo, () => FIXED_NOW);
+
+    await service.registerToEvent(EVENT_ID, USER_A);
+    await service.registerToEvent(EVENT_ID, USER_B);
+    await service.registerToEvent(EVENT_ID, USER_C);
+
+    await service.cancelMyRegistration(EVENT_ID, USER_A);
+
+    const rowB = repo.rows.find((r) => r.userId === USER_B)!;
+    const rowC = repo.rows.find((r) => r.userId === USER_C)!;
+    expect(rowB.status).toBe(RegistrationStatus.CONFIRMED);
+    expect(rowB.position).toBeNull();
+    expect(rowB.promotedAt).toEqual(FIXED_NOW);
+    expect(rowC.status).toBe(RegistrationStatus.WAITLISTED);
+    expect(rowC.position).toBe(1);
+  });
+
+  it("shifts waitlist positions when a waitlisted participant cancels without promoting anyone", async () => {
+    const repo = new InMemoryRegistrationRepository();
+    repo.events.set(EVENT_ID, createPublishedEvent({ capacity: 1 }));
+    const service = new RegistrationService(repo, () => FIXED_NOW);
+
+    await service.registerToEvent(EVENT_ID, USER_A);
+    await service.registerToEvent(EVENT_ID, USER_B);
+    await service.registerToEvent(EVENT_ID, USER_C);
+
+    await service.cancelMyRegistration(EVENT_ID, USER_B);
+
+    const rowA = repo.rows.find((r) => r.userId === USER_A)!;
+    const rowB = repo.rows.find((r) => r.userId === USER_B)!;
+    const rowC = repo.rows.find((r) => r.userId === USER_C)!;
+    expect(rowA.status).toBe(RegistrationStatus.CONFIRMED);
+    expect(rowB.status).toBe(RegistrationStatus.CANCELLED);
+    expect(rowB.position).toBeNull();
+    expect(rowC.status).toBe(RegistrationStatus.WAITLISTED);
+    expect(rowC.position).toBe(1);
+  });
+
+  it("does not promote waitlisted participants when cancelling on an already started event", async () => {
+    const repo = new InMemoryRegistrationRepository();
+    repo.events.set(EVENT_ID, createPublishedEvent({ capacity: 1 }));
+    const service = new RegistrationService(repo, () => FIXED_NOW);
+
+    await service.registerToEvent(EVENT_ID, USER_A);
+    await service.registerToEvent(EVENT_ID, USER_B);
+
+    repo.events.set(
+      EVENT_ID,
+      createPublishedEvent({
+        capacity: 1,
+        startsAt: new Date("2026-12-04T09:00:00.000Z"),
+        endsAt: new Date("2026-12-04T12:00:00.000Z"),
+      }),
+    );
+
+    await service.cancelMyRegistration(EVENT_ID, USER_A);
+
+    const rowB = repo.rows.find((r) => r.userId === USER_B)!;
+    expect(rowB.status).toBe(RegistrationStatus.WAITLISTED);
+    expect(rowB.position).toBe(1);
+    expect(rowB.promotedAt).toBeNull();
   });
 });
 

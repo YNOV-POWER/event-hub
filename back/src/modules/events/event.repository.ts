@@ -175,7 +175,7 @@ export class PrismaEventRepository implements EventRepository {
       if (status === EventStatus.CANCELLED) {
         await tx.registration.updateMany({
           where: { eventId: id, status: { not: RegistrationStatus.CANCELLED } },
-          data: { status: RegistrationStatus.CANCELLED, position: null },
+          data: { status: RegistrationStatus.CANCELLED, position: null, promotedAt: null },
         });
       }
       const record = await tx.event.update({ where: { id }, data: { status }, include: eventDetailsInclude });

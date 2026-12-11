@@ -77,6 +77,14 @@ jobs:
           cache: npm
           cache-dependency-path: front/package-lock.json
 
+      # compose.yaml exige JWT_SECRET (aucune valeur par défaut, cf. ADR 0002) :
+      # secret jetable généré à chaque exécution, masqué dans les logs.
+      - name: Générer un JWT_SECRET éphémère
+        run: |
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          echo "JWT_SECRET=$secret" >> "$GITHUB_ENV"
+
       - name: Démarrer la base, le back et le mock
         working-directory: .
         run: |

@@ -160,7 +160,8 @@ export function createApp({
 
   const authController = new AuthController(authService);
   app.use(`${API_BASE_PATH}/auth`, createAuthRouter(authController, {
-      login: rateLimiter(authRateLimit, { skipSuccessfulRequests: true }),
+      // Only wrong credentials (401) stay counted: concurrent valid logins never lock the client out.
+      login: rateLimiter(authRateLimit, { countedStatuses: [401] }),
       register: rateLimiter(authRateLimit),
     }));
   app.use(

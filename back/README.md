@@ -28,7 +28,7 @@ Validées au démarrage dans `src/config/env.ts` : le serveur refuse de démarre
 | `DATABASE_URL` | Chaîne de connexion PostgreSQL |
 | `JWT_SECRET` | Secret de signature des jetons d'accès, 32 caractères minimum, sans valeur par défaut |
 | `CORS_ORIGIN` | Origines autorisées par CORS, séparées par des virgules (`http://localhost:3001,https://app.example.com`). Origines exactes uniquement (pas de `*`, de chemin ni de `/` final). Vide par défaut : aucun en-tête CORS, appels same-origin uniquement. `compose.yaml` met `http://localhost:3001` |
-| `AUTH_RATE_LIMIT_MAX` | Requêtes autorisées par IP et par fenêtre sur `POST /auth/login` (échecs uniquement) et `POST /auth/register` (défaut `10`) |
+| `AUTH_RATE_LIMIT_MAX` | Requêtes autorisées par IP et par fenêtre sur `POST /auth/login` (seuls les échecs `401` restent comptés) et `POST /auth/register` (défaut `10`) |
 | `AUTH_RATE_LIMIT_WINDOW_MS` | Durée de la fenêtre du rate limiting auth en millisecondes (défaut `900000`, 15 minutes) |
 | `SENSITIVE_RATE_LIMIT_MAX` | Requêtes autorisées par utilisateur authentifié et par fenêtre sur les mutations sensibles (`registrations`, `organizer-role`, mutations `events`) (défaut `30`) |
 | `SENSITIVE_RATE_LIMIT_WINDOW_MS` | Durée de la fenêtre du rate limiting des routes sensibles en millisecondes (défaut `60000`, 1 minute) |
@@ -374,7 +374,7 @@ Choix et justification : `doc/adr/0002-securite-api.md`. Couvert par `test/secur
 |---|---|
 | En-têtes HTTP | `helmet` sur toutes les réponses : HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP `default-src 'none'; frame-ancestors 'none'` (CSP Helmet par défaut sur `/docs` pour Swagger UI). `X-Powered-By` désactivé |
 | CORS | Liste blanche `CORS_ORIGIN`, méthodes `GET POST PATCH DELETE`, en-têtes `Authorization`, `Content-Type`, `X-Request-Id` et `Idempotency-Key`, pas de credentials (jeton Bearer, pas de cookie). Expose `X-Request-Id`, `Location`, `Retry-After`, `RateLimit*` |
-| Rate limiting | `express-rate-limit` par IP sur `POST /auth/login` (échecs seulement) et `POST /auth/register`, et par utilisateur authentifié sur les mutations sensibles (`registrations`, `me/organizer-role`, mutations `events` — US24) : `429 TOO_MANY_REQUESTS` en Problem Details, avec `Retry-After` et `RateLimit-Policy`. Compteurs en mémoire, par instance |
+| Rate limiting | `express-rate-limit` par IP sur `POST /auth/login` (seuls les échecs `401` restent comptés : une rafale de connexions valides ne bloque pas l'IP) et `POST /auth/register`, et par utilisateur authentifié sur les mutations sensibles (`registrations`, `me/organizer-role`, mutations `events` — US24) : `429 TOO_MANY_REQUESTS` en Problem Details, avec `Retry-After` et `RateLimit-Policy`. Compteurs en mémoire, par instance |
 | Taille des corps | `express.json({ limit: "64kb" })` : au-delà, `413 PAYLOAD_TOO_LARGE` |
 | Validation | Corps : schémas Zod stricts (champ inconnu refusé). Query : `400 INVALID_QUERY_PARAM`. Paramètre `{id}` non UUID : `404 NOT_FOUND`, sans requête en base |
 | SQL | Prisma uniquement ; `$queryRaw` toujours en template taggé (paramètres liés), recherche `ILIKE` échappée |

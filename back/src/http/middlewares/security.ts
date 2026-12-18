@@ -47,19 +47,38 @@ export interface RateLimitOptions {
   windowMs: number;
 }
 
+export interface RateLimiterCounting {
+  /**
+   * When set, a finished request stays counted only if its response has one of these statuses; any other response,
+   * including the limiter's own `429`, releases its hit. Requests still in flight always count. Without it, every
+   * request counts until the end of the window.
+   */
+  countedStatuses?: readonly number[];
+}
+
 /**
  * Per-IP limiter for unauthenticated, brute-forceable routes. Over the limit: `429 TOO_MANY_REQUESTS` (Problem Details)
- * with `Retry-After` and the `RateLimit` / `RateLimit-Policy` headers. `skipSuccessfulRequests` only counts failures,
- * so that legitimate logins never lock a user out.
+ * with `Retry-After` and the `RateLimit` / `RateLimit-Policy` headers.
+ *
+ * `countedStatuses` keeps only real failures (e.g. `401` on login) in the window. A hit is taken when a request
+ * arrives and released when its response ends with another status, so a burst of valid logins can briefly exceed the
+ * limit while in flight: the `429` answered then is released too, and the client is not locked out once the burst has
+ * passed. Without it, express-rate-limit's `skipSuccessfulRequests` keeps every `429` counted (status >= 400), which
+ * locked a client for the whole window after a connection peak.
  */
 export function rateLimiter(
   { limit, windowMs }: RateLimitOptions,
-  { skipSuccessfulRequests = false }: { skipSuccessfulRequests?: boolean } = {},
+  { countedStatuses }: RateLimiterCounting = {},
 ): RequestHandler {
   return rateLimit({
     windowMs,
     limit,
-    skipSuccessfulRequests,
+    ...(countedStatuses === undefined
+      ? {}
+      : {
+          skipSuccessfulRequests: true,
+          requestWasSuccessful: (_req, res) => !countedStatuses.includes(res.statusCode),
+        }),
     standardHeaders: "draft-8",
     legacyHeaders: false,
     handler: (_req, _res, next) => {

@@ -43,6 +43,10 @@ export type EventListQuery = NonNullable<operations["listEvents"]["parameters"][
 
 export type MyEventListQuery = NonNullable<operations["listMyEvents"]["parameters"]["query"]>;
 
+export type MyRegistrationsQuery = NonNullable<
+  operations["listMyRegistrations"]["parameters"]["query"]
+>;
+
 export type EventRegistrantsQuery = NonNullable<
   operations["listEventRegistrations"]["parameters"]["query"]
 >;
@@ -175,7 +179,7 @@ export const api = {
   /** US11 — POST /events/{id}/registrations (operationId: registerToEvent) */
   registerToEvent(
     eventId: string,
-    dto: CreateRegistrationDto,
+    dto?: CreateRegistrationDto,
     options: MutationOptions = {},
   ): Promise<RegistrationResponse> {
     const headers: Record<string, string> = {};
@@ -198,9 +202,18 @@ export const api = {
   },
 
   /** US14 — GET /me/registrations (operationId: listMyRegistrations) */
-  listMyRegistrations(signal?: AbortSignal): Promise<MyRegistrationsResponse> {
+  listMyRegistrations(
+    signal?: AbortSignal,
+    query: MyRegistrationsQuery = {},
+  ): Promise<MyRegistrationsResponse> {
     return http<MyRegistrationsResponse>("/me/registrations", {
       method: "GET",
+      query: {
+        page: query.page,
+        pageSize: query.pageSize,
+        status: query.status,
+        timeframe: query.timeframe,
+      },
       signal,
     });
   },

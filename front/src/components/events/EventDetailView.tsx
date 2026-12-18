@@ -5,12 +5,8 @@ import Link from "next/link";
 import { useTranslation } from "react-i18next";
 import type { EventItem } from "@/api/client";
 import { Alert } from "@/components/ui/Alert";
-import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SyncIndicator } from "@/components/ui/SyncIndicator";
-import { downloadEventIcs } from "@/i18n/calendar";
 import { formatEventDetailDate } from "@/i18n/formatters";
 import { EventBanner } from "./EventBanner";
 import styles from "./EventDetailView.module.css";
@@ -29,6 +25,7 @@ export function EventDetailView({
   const { t } = useTranslation();
   const formatted = formatEventDetailDate(event.startsAt, event.endsAt);
   const isCancelled = event.status === "CANCELLED";
+  const waitlistCount = event.waitlistCount ?? 0;
 
   return (
     <div className={styles.page}>
@@ -106,52 +103,22 @@ export function EventDetailView({
           </section>
         </div>
 
-        <aside className={styles.sideCol} aria-label={t("eventDetail.registrationCardTitle")}>
-          <div className={styles.sideCard}>
-            <div className={styles.sideHeader}>
-              <h2 className={styles.sideTitle}>{t("eventDetail.registrationCardTitle")}</h2>
-              <Badge tone="neutral" dot>
-                {t("eventDetail.freeBadge")}
-              </Badge>
-            </div>
-
-            <div className={styles.seatsSummary}>
-              <span className={styles.seatsNumber}>{event.remainingSeats}</span>
-              <span className={styles.seatsText}>
-                {t("eventDetail.remainingSeats", {
-                  count: event.remainingSeats,
-                  capacity: event.capacity,
-                })}
-              </span>
-            </div>
-
-            <ProgressBar
-              value={event.confirmedCount}
-              max={event.capacity}
-              label={t("eventDetail.confirmedParticipants", { count: event.confirmedCount })}
-            />
-
-            {registrationSlot}
-
-            {!isCancelled ? (
-              <Button
-                variant="secondary"
-                fullWidth
-                leftIcon={<Icon name="calendarPlus" size={16} />}
-                onClick={() => downloadEventIcs(event)}
-              >
-                {t("eventDetail.addToCalendar")}
-              </Button>
-            ) : null}
-
-            <p className={styles.note}>{t("eventDetail.unsubscribeNote")}</p>
-          </div>
+        <aside className={styles.sideCol} aria-label={t("eventRegistration.title")}>
+          {registrationSlot}
 
           <div className={styles.countCard}>
-            <Icon name="users" size={16} />
-            <span>
-              {t("eventDetail.confirmedParticipants", { count: event.confirmedCount })}
-            </span>
+            <p className={styles.countItem}>
+              <Icon name="users" size={18} />
+              <span>
+                {t("eventDetail.confirmedParticipants", { count: event.confirmedCount })}
+              </span>
+            </p>
+            {waitlistCount > 0 ? (
+              <p className={styles.countItem}>
+                <Icon name="hourglass" size={18} />
+                <span>{t("eventDetail.waitlistCount", { count: waitlistCount })}</span>
+              </p>
+            ) : null}
           </div>
         </aside>
       </div>

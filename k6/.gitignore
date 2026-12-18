@@ -1,0 +1,3 @@
+node_modules/
+# Raw outputs (--out json/csv) can weigh hundreds of MB: keep them out of Git. Summaries (results/*.json) are kept.
+results/raw/

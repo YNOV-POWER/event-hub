@@ -80,9 +80,17 @@ describe("Publication et annulation d'un événement (E6, E7, PostgreSQL)", () =
 
   async function cleanup(): Promise<void> {
     await prisma.registration.deleteMany({
-      where: { OR: [{ eventId: { in: eventIds } }, { userId: { in: userIds } }] },
+      where: {
+        OR: [
+          { eventId: { in: eventIds } },
+          { event: { organizerId: { in: userIds } } },
+          { userId: { in: userIds } },
+        ],
+      },
     });
-    await prisma.event.deleteMany({ where: { id: { in: eventIds } } });
+    await prisma.event.deleteMany({
+      where: { OR: [{ id: { in: eventIds } }, { organizerId: { in: userIds } }] },
+    });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
   }
 
@@ -298,6 +306,35 @@ describe("Publication et annulation d'un événement (E6, E7, PostgreSQL)", () =
 
     expect(result.status).toBe(200);
     expect(result.body.data.status).toBe(EventStatus.CANCELLED);
+  });
+
+  it("duplique un événement annulé en nouveau brouillon (201 + Location) et protège les droits (US26 / SCRUM-68)", async () => {
+    const anon = await post<ProblemBody>(`/events/${cancelledId}/duplicate`);
+    const participant = await post<ProblemBody>(`/events/${cancelledId}/duplicate`, participantToken);
+    const otherDraft = await post<ProblemBody>(`/events/${otherDraftId}/duplicate`, organizerToken);
+    const otherCancelled = await post<ProblemBody>(`/events/${otherPublishedId}/duplicate`, organizerToken);
+    const malformed = await post<ProblemBody>("/events/not-a-uuid/duplicate", organizerToken);
+
+    expect([anon.status, anon.body.code]).toEqual([401, "UNAUTHENTICATED"]);
+    expect([participant.status, participant.body.code]).toEqual([403, "FORBIDDEN"]);
+    expect([otherDraft.status, otherDraft.body.code]).toEqual([404, "NOT_FOUND"]);
+    expect([otherCancelled.status, otherCancelled.body.code]).toEqual([403, "FORBIDDEN"]);
+    expect([malformed.status, malformed.body.code]).toEqual([404, "NOT_FOUND"]);
+
+    const response = await fetch(`${baseUrl}/events/${cancelledId}/duplicate`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${organizerToken}` },
+    });
+    const body = (await response.json()) as EventBody;
+
+    expect(response.status).toBe(201);
+    expect(response.headers.get("location")).toBe(`/api/events/${body.data.id}`);
+    expect(body.data.id).not.toBe(cancelledId);
+    expect(body.data).toMatchObject({
+      status: EventStatus.DRAFT,
+      confirmedCount: 0,
+      waitlistCount: 0,
+    });
   });
 
   it("répond 404 pour un id inconnu ou mal formé", async () => {

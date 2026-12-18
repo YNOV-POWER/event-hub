@@ -23,6 +23,7 @@ Validées au démarrage dans `src/config/env.ts` : le serveur refuse de démarre
 | Variable | Rôle |
 |---|---|
 | `NODE_ENV` | `development` (défaut), `test` ou `production`. En `production`, Swagger UI (`/docs`) n'est pas servi |
+| `LOG_LEVEL` | Niveau de logs structurés JSON (`debug`, `info` par défaut, `warn`, `error`, `silent`) |
 | `PORT` | Port HTTP (défaut `3000`) |
 | `DATABASE_URL` | Chaîne de connexion PostgreSQL |
 | `JWT_SECRET` | Secret de signature des jetons d'accès, 32 caractères minimum, sans valeur par défaut |
@@ -125,6 +126,9 @@ Le service `events` dépend de l'interface `EventRepository`, pas de Prisma : il
 | E5 | `PATCH /api/events/{id}` | Modifie un événement (US07) + déclenche le hook de notification `EventChangeNotifier` si date/lieu change sur un événement publié (US18). Rôle `ORGANIZER`, propriétaire |
 | E6 | `POST /api/events/{id}/publish` | Publie un brouillon (US06). Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
 | E7 | `POST /api/events/{id}/cancel` | Annule un événement et toutes ses inscriptions (US08, R7), de façon idempotente. Rôle `ORGANIZER`, propriétaire. Voir ci-dessous |
+| — | `POST /api/events/{id}/duplicate` | Duplique un événement (`DRAFT`, `PUBLISHED` ou `CANCELLED`) en nouveau brouillon `DRAFT` sans inscriptions (`201` + `Location`, US26). Rôle `ORGANIZER`, propriétaire |
+| — | `GET /health` | Healthcheck HTTP + ping PostgreSQL (`SELECT 1`) : `200 { status: "ok", db: "up", uptimeSeconds }` ou `503` (US30) |
+| — | `GET /metrics` | Métriques Prometheus (`http_requests_total`, `http_request_duration_ms`, `process_uptime_seconds`, `process_resident_memory_bytes`, routes normalisées `:id`, US30) |
 | — | `POST /api/events/{id}/registrations` | Inscrit l'utilisateur connecté de façon atomique (`SELECT ... FOR UPDATE`). Refuse l'organisateur propriétaire (`403 FORBIDDEN`), un événement non publié ou commencé (`422 REGISTRATION_CLOSED`) ou un doublon (`409 ALREADY_REGISTERED`) ; si complet, inscrit automatiquement en liste d'attente FIFO (`201 WAITLISTED`, US20) |
 | — | `DELETE /api/events/{id}/registrations/me` | Désinscription atomique et idempotente (`204`) avec promotion automatique FIFO du premier inscrit en liste d'attente (`promotedAt`, US21) |
 | — | `GET /api/me/registrations` | Liste paginée des inscriptions à venir et passées de l'utilisateur connecté (`page`, `pageSize`, `status`, `timeframe`) |
@@ -369,7 +373,7 @@ Choix et justification : `doc/adr/0002-securite-api.md`. Couvert par `test/secur
 | Mesure | Mise en œuvre |
 |---|---|
 | En-têtes HTTP | `helmet` sur toutes les réponses : HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP `default-src 'none'; frame-ancestors 'none'` (CSP Helmet par défaut sur `/docs` pour Swagger UI). `X-Powered-By` désactivé |
-| CORS | Liste blanche `CORS_ORIGIN`, méthodes `GET POST PATCH DELETE`, en-têtes `Authorization` et `Content-Type`, pas de credentials (jeton Bearer, pas de cookie). Expose `X-Request-Id`, `Location`, `Retry-After`, `RateLimit*` |
+| CORS | Liste blanche `CORS_ORIGIN`, méthodes `GET POST PATCH DELETE`, en-têtes `Authorization`, `Content-Type`, `X-Request-Id` et `Idempotency-Key`, pas de credentials (jeton Bearer, pas de cookie). Expose `X-Request-Id`, `Location`, `Retry-After`, `RateLimit*` |
 | Rate limiting | `express-rate-limit` par IP sur `POST /auth/login` (échecs seulement) et `POST /auth/register`, et par utilisateur authentifié sur les mutations sensibles (`registrations`, `me/organizer-role`, mutations `events` — US24) : `429 TOO_MANY_REQUESTS` en Problem Details, avec `Retry-After` et `RateLimit-Policy`. Compteurs en mémoire, par instance |
 | Taille des corps | `express.json({ limit: "64kb" })` : au-delà, `413 PAYLOAD_TOO_LARGE` |
 | Validation | Corps : schémas Zod stricts (champ inconnu refusé). Query : `400 INVALID_QUERY_PARAM`. Paramètre `{id}` non UUID : `404 NOT_FOUND`, sans requête en base |

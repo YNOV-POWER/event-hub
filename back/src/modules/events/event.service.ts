@@ -237,6 +237,30 @@ export class EventService {
     });
   }
 
+  /**
+   * US26 (SCRUM-68): duplicates any event owned by the organizer (DRAFT, PUBLISHED or CANCELLED)
+   * into a fresh DRAFT copy with zero registrations.
+   */
+  async duplicate(id: string, organizerId: string): Promise<EventDetails> {
+    const source = await this.events.findById(id);
+    if (source === null) {
+      throw new NotFoundError("Event not found.");
+    }
+    this.assertOrganizer(source, organizerId, "Only the organizer of this event can duplicate it.");
+
+    return this.events.create({
+      title: formatDuplicateTitle(source.title),
+      description: source.description,
+      category: source.category,
+      location: source.location,
+      startsAt: source.startsAt,
+      endsAt: source.endsAt,
+      capacity: source.capacity,
+      organizerId,
+      status: EventStatus.DRAFT,
+    });
+  }
+
   private async changeStatus(id: string, decide: (current: EventDetails) => EventStatus): Promise<EventDetails> {
     const event = await this.events.changeStatus(id, decide);
     if (event === null) {
@@ -306,6 +330,15 @@ export class EventService {
     }
     return event;
   }
+}
+
+const DUPLICATE_SUFFIX = " (copie)";
+const MAX_TITLE_LENGTH = 120;
+
+function formatDuplicateTitle(title: string): string {
+  const maxPrefixLength = MAX_TITLE_LENGTH - DUPLICATE_SUFFIX.length;
+  const prefix = title.length > maxPrefixLength ? title.slice(0, maxPrefixLength).trimEnd() : title;
+  return `${prefix}${DUPLICATE_SUFFIX}`;
 }
 
 function computeScheduleOrLocationDiff(

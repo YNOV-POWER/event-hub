@@ -1,4 +1,6 @@
 import type { RegistrationStatus } from "../../../generated/prisma/enums.js";
+import { createLogger } from "../../lib/logger.js";
+import type { Logger } from "../../lib/logger.js";
 
 export interface EventNotificationRecipient {
   readonly userId: string;
@@ -35,6 +37,8 @@ export interface EventChangeNotifier {
 }
 
 export class ConsoleEventChangeNotifier implements EventChangeNotifier {
+  constructor(private readonly logger: Logger = createLogger({ level: "info" })) {}
+
   notifyEventChanged(notice: EventChangeNotice): void {
     const serializedChanges: Record<string, { previous: string; current: string }> = {};
     if (notice.changes.startsAt !== undefined) {
@@ -56,18 +60,15 @@ export class ConsoleEventChangeNotifier implements EventChangeNotifier {
       };
     }
 
-    // Structured log without email PII (ADR 0002)
-    console.info(
-      JSON.stringify({
-        event: "event.schedule_or_location_changed",
-        eventId: notice.eventId,
-        eventTitle: notice.eventTitle,
-        changedAt: notice.changedAt.toISOString(),
-        changedFields: Object.keys(serializedChanges),
-        changes: serializedChanges,
-        recipientCount: notice.recipients.length,
-        recipientUserIds: notice.recipients.map((r) => r.userId),
-      }),
-    );
+    // Structured log without email PII (ADR 0002 / US30)
+    this.logger.info("event.schedule_or_location_changed", {
+      eventId: notice.eventId,
+      eventTitle: notice.eventTitle,
+      changedAt: notice.changedAt.toISOString(),
+      changedFields: Object.keys(serializedChanges),
+      changes: serializedChanges,
+      recipientCount: notice.recipients.length,
+      recipientUserIds: notice.recipients.map((r) => r.userId),
+    });
   }
 }

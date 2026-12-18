@@ -13,12 +13,15 @@ const STOP_TIMEOUT_MS = 10_000;
 /** Variables read by `src/config/env.ts`: only the ones a test passes reach the server. */
 const APP_VARIABLES = [
   "NODE_ENV",
+  "LOG_LEVEL",
   "PORT",
   "DATABASE_URL",
   "JWT_SECRET",
   "CORS_ORIGIN",
   "AUTH_RATE_LIMIT_MAX",
   "AUTH_RATE_LIMIT_WINDOW_MS",
+  "SENSITIVE_RATE_LIMIT_MAX",
+  "SENSITIVE_RATE_LIMIT_WINDOW_MS",
   "TRUST_PROXY",
 ];
 

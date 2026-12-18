@@ -25,6 +25,7 @@ export function createEventRouter(
   router.patch("/:id", ...guardedWrite, controller.update);
   router.post("/:id/publish", ...guardedWrite, controller.publish);
   router.post("/:id/cancel", ...guardedWrite, controller.cancel);
+  router.post("/:id/duplicate", ...guardedWrite, controller.duplicate);
   return router;
 }
 

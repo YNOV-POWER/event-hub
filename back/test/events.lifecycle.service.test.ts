@@ -75,7 +75,26 @@ class InMemoryEventRepository implements EventRepository {
   }
 
   create(data: NewEventData): Promise<EventDetails> {
-    return Promise.reject(new Error(`Not used by these tests (${data.title}).`));
+    const id = `copy-${this.events.size + 1}`;
+    const created: EventDetails = {
+      id,
+      title: data.title,
+      description: data.description,
+      category: data.category,
+      location: data.location,
+      startsAt: data.startsAt,
+      endsAt: data.endsAt,
+      capacity: data.capacity,
+      confirmedCount: 0,
+      waitlistCount: 0,
+      status: data.status,
+      organizer: { id: data.organizerId, displayName: "Grace" },
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    this.events.set(id, created);
+    this.writes += 1;
+    return Promise.resolve(created);
   }
 
   update(id: string, decide: (current: EventDetails) => EventChanges): Promise<EventDetails | null> {
@@ -311,6 +330,55 @@ describe("Notification de changement de date ou de lieu (US18 / SCRUM-54)", () =
     } finally {
       infoSpy.mockRestore();
     }
+  });
+});
+
+describe("EventService.duplicate (US26 / SCRUM-68)", () => {
+  it("duplique un événement annulé ou publié en nouveau brouillon sans copier les inscriptions", async () => {
+    const { service, repository } = setup([
+      buildEvent("cancelled", {
+        title: "Concert d'hiver",
+        description: "Programme spécial",
+        status: EventStatus.CANCELLED,
+        confirmedCount: 12,
+        waitlistCount: 3,
+      }),
+    ]);
+
+    const copy = await service.duplicate("cancelled", ORGANIZER_ID);
+
+    expect(copy.id).not.toBe("cancelled");
+    expect(copy).toMatchObject({
+      title: "Concert d'hiver (copie)",
+      description: "Programme spécial",
+      status: EventStatus.DRAFT,
+      confirmedCount: 0,
+      waitlistCount: 0,
+      organizer: { id: ORGANIZER_ID },
+    });
+    expect(repository.writes).toBe(1);
+  });
+
+  it("tronque proprement le titre dupliqué pour rester sous 120 caractères", async () => {
+    const longTitle = "A".repeat(120);
+    const { service } = setup([buildEvent("long", { title: longTitle, status: EventStatus.PUBLISHED })]);
+
+    const copy = await service.duplicate("long", ORGANIZER_ID);
+
+    expect(copy.title.length).toBeLessThanOrEqual(120);
+    expect(copy.title.endsWith(" (copie)")).toBe(true);
+  });
+
+  it("applique les règles de propriété (404 pour un brouillon d'autrui ou inconnu, 403 pour un publié d'autrui)", async () => {
+    const otherOrganizer = { id: OTHER_ORGANIZER_ID, displayName: "Alan" };
+    const { service } = setup([
+      buildEvent("other-draft", { organizer: otherOrganizer, status: EventStatus.DRAFT }),
+      buildEvent("other-pub", { organizer: otherOrganizer, status: EventStatus.PUBLISHED }),
+    ]);
+
+    await expect(service.duplicate("other-draft", ORGANIZER_ID)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(service.duplicate("other-pub", ORGANIZER_ID)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.duplicate("missing", ORGANIZER_ID)).rejects.toBeInstanceOf(NotFoundError);
   });
 });
 

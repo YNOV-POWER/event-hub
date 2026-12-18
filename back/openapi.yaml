@@ -505,6 +505,49 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+  /events/{id}/duplicate:
+    post:
+      tags: [Events]
+      operationId: duplicateEvent
+      summary: Dupliquer un événement en nouveau brouillon (US26)
+      description: |
+        Réservé au rôle `ORGANIZER`, propriétaire de l'événement. Pas de corps. Duplique un événement
+        quel que soit son statut (`DRAFT`, `PUBLISHED` ou `CANCELLED`) en créant un nouveau brouillon
+        (`DRAFT`) suffixé ` (copie)` (tronqué à 120 caractères max) sans copier les inscriptions.
+        Soumis au rate limiting par utilisateur (`429`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Copie créée en brouillon (`DRAFT`).
+          headers:
+            Location:
+              description: Chemin relatif vers la ressource créée (`/api/events/{id}`).
+              schema:
+                type: string
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /auth/register:
     post:
       tags: [Auth]

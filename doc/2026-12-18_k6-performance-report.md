@@ -2,9 +2,11 @@
 
 **Date** : 18/12/2026 · **Branche** : `feature/k6-performance-tests` (base `develop` `bf67fa9`) · **Outil** : k6 v2.4.0 (image `grafana/k6:2.4.0`) · **Scripts** : [`k6/`](../k6/README.md) · **Résumés de fin de test** : [`k6/results/`](../k6/results/)
 
-Rapport construit sur la démarche « Du SLO au seuil k6 » (capsule *Campagnes de tests et Grafana k6*, diapo 6) : chaque objectif est traduit en seuil k6, puis confronté à la mesure.
+Rapport construit sur la démarche « Du SLO au seuil k6 » (capsule *Campagnes de tests et Grafana k6*, diapo 6) : chaque objectif est traduit en seuil k6, puis confronté à la mesure. Il se termine par la rubrique « Rapport et décision » du plan de campagne (diapo 5) : résultats, analyse, recommandations et décision.
 
 **Question de la campagne** : EventHub tient-il ses objectifs avec le trafic habituel, quand on le dépasse progressivement, et pendant un pic de connexions ? Où sont ses limites ?
+
+**Décision proposée** : **no-go en l'état** pour une ouverture des inscriptions avec un pic de connexions, à cause du blocage de l'IP par le rate limiting du login. **Go sous conditions** : correctif du rate limiting mergé (fait et vérifié sur `fix/login-rate-limit-lockout`), et pic attendu, chiffré avec le métier, sous la capacité mesurée du login (16 connexions/s par instance). Les chiffres de capacité restent à confirmer par une nouvelle campagne sur un build de production. Détail en section 5.
 
 ---
 
@@ -31,7 +33,7 @@ Rapport construit sur la démarche « Du SLO au seuil k6 » (capsule *Campagnes 
 
 - **Trafic habituel** : tous les SLO sont tenus (load test, 0 erreur).
 - **Dépassement progressif** : l'API reste stable jusqu'à 8 fois le nominal. Les pages du front cèdent à 6 fois le nominal, mais le front tournait en mode développement.
-- **Pic de connexions** : non absorbé, et **pas de récupération**. Le rate limiting du login bloque l'IP pendant 15 min dès que plus de 10 connexions sont en cours en même temps (constat n° 2, à traiter en priorité).
+- **Pic de connexions** : non absorbé, et **pas de récupération**. Le rate limiting du login bloque l'IP pendant 15 min dès que plus de 10 connexions sont en cours en même temps (constat n° 2). Corrigé sur `fix/login-rate-limit-lockout` : plus aucun refus après le pic (section 5.2).
 - **Limites** : connexion 16 à 18/s (bcrypt sur 4 threads), pages 50/s (front en mode dev), catalogue environ 1 800 requêtes/s (base presque vide).
 
 **Pourquoi le p95 et pas la moyenne ?** Sur l'ensemble du stress test (77 281 requêtes), la médiane est de 2,3 ms et la moyenne de 860 ms, mais le p95 atteint 7,2 s. Aucun de ces chiffres globaux ne dit qui attend. Les seuils par route et par palier le disent : les 5 % de requêtes au-delà de 7,2 s sont toutes des pages, servies pendant la saturation du front (paliers x6 et x8). Aucune requête des autres flux ne dépasse 1,1 s. Le p95 révèle la queue de distribution que la moyenne dilue. Et le p95 ne suffit pas seul : pendant le pic de connexions, il tombe à 2 ms parce que 97,5 % des connexions sont refusées instantanément (section 3.4). D'où un seuil sur `http_req_failed` en plus de chaque seuil de latence.
@@ -149,6 +151,7 @@ Chaque constat précise ce qui est **mesuré**, **vérifié** (dans le code) ou 
 - *Écart avec l'intention* : l'ADR 0002 prévoit un rate limiting « échecs seulement ». Sous concurrence, des connexions valides sont aussi comptées.
 - *Impact réel (déduit)* : k6 n'a qu'une IP, ce qui amplifie l'effet. Mais tous les utilisateurs derrière la même IP publique (réseau d'école, d'entreprise, NAT d'opérateur mobile) seraient bloqués 15 min au moment exact d'une ouverture d'inscriptions. Si `TRUST_PROXY` est mal réglé derrière un proxy, tous les clients partagent le même compteur (ADR 0002) : le blocage toucherait alors **tout le monde**.
 - *Pistes* : clé de limitation par compte (email) et par IP plutôt que par IP seule (`keyGenerator`) ; seuil revu pour les connexions valides ; ne compter que les réponses en échec, une fois terminées. À arbitrer avec la sécurité, car ce limiteur protège contre la force brute.
+- *Correctif retenu* : ne garder comptées que les réponses `401` (mauvais identifiants). Les connexions valides et les `429` sont libérés à la fin de la requête ; la protection contre la force brute est inchangée. Branche `fix/login-rate-limit-lockout`, vérifiée par un test d'intégration et par le spike rejoué (section 5.2).
 
 **3. La connexion plafonne à 16-18 par seconde et par instance (mesuré, cause déduite).** bcrypt (coût 12) occupe les 4 threads de libuv : CPU du back plafonné à 406 % alors que la VM en offre 1 200 %. *Pistes* : augmenter `UV_THREADPOOL_SIZE`, ou ajouter des instances du back (les compteurs du rate limiting sont alors à partager, ADR 0002). Ne pas baisser le coût de bcrypt, qui est un choix de sécurité.
 
@@ -156,7 +159,50 @@ Chaque constat précise ce qui est **mesuré**, **vérifié** (dans le code) ou 
 
 **5. Les flux sont bien isolés (mesuré).** La saturation du front n'a pas touché l'API, et le pic de connexions n'a pas touché le catalogue ni les pages.
 
-## 5. Conditions de mesure et limites
+## 5. Recommandations et décision
+
+### 5.1 Recommandations priorisées
+
+P1 conditionne la décision, P2 conditionne une conclusion sur la capacité, P3 améliore la campagne suivante.
+
+| | Recommandation | Constat | Porteur | Critère de validation | État |
+|---|---|---|---|---|---|
+| **P1** | Merger le correctif du rate limiting du login : seuls les `401` restent comptés | n° 2 | Back | Test d'intégration, et spike rejoué sans refus après le pic | Fait sur `fix/login-rate-limit-lockout`, vérifié en local (5.2), PR à ouvrir |
+| **P1** | Chiffrer avec le métier le trafic nominal, le pic attendu à l'ouverture des inscriptions, et valider les SLO | tous | Équipe et métier | Débits nominaux et pic écrits dans le plan de campagne, à la place des hypothèses de `k6/README.md` | À faire |
+| **P2** | Refaire le stress et le breakpoint pages sur un build de production du front (`next build` puis `next start`) | n° 4 | Front | p95 des pages sous 1 s au pic attendu | À faire |
+| **P2** | Refaire le breakpoint catalogue avec un volume de données réaliste (milliers d'événements, inscriptions) | n° 1 | Back | p95 sous 300 ms au pic attendu | À faire |
+| **P2** | Si le pic attendu dépasse 16 connexions/s : augmenter `UV_THREADPOOL_SIZE` ou ajouter des instances du back (compteurs du rate limiting alors à partager, ADR 0002) | n° 3 | Back | Breakpoint login au-dessus du pic attendu, coût de bcrypt inchangé | Selon le pic chiffré |
+| **P3** | Ajouter le smoke k6 en CI, bloquant sur chaque pull request | — | Équipe | Étape CI verte sur une PR | À faire |
+| **P3** | Créer un jeu de comptes de test dédiés pour mesurer l'inscription à un événement sous charge | hors périmètre | Back | Parcours d'inscription ajouté au load test | À faire |
+| **P3** | Une fois P1 mergé, retirer de `k6/README.md` l'attente de 15 min entre les tests | n° 2 | Équipe | — | Après P1 |
+
+**Nouvelle campagne** : une fois les P1 et P2 traités, rejouer load, stress, spike et breakpoints en préproduction, avec le générateur k6 sur une autre machine que le système testé.
+
+### 5.2 Vérification du correctif P1 : spike rejoué
+
+Même jour, même machine, mêmes scripts. Le back tourne avec le correctif (`fix/login-rate-limit-lockout`, base `develop` `21e77fe`). Résumé : [`k6/results/spike-20261218T101543Z.json`](../k6/results/spike-20261218T101543Z.json).
+
+| Login | Avant le pic (1/s) | Pic (20/s) | Récupération (1/s) |
+|---|---|---|---|
+| Erreurs, avant correctif | 0 % | 97,5 % (`429`) | **100 %** (`429`) |
+| Erreurs, après correctif | 0 % ✓ | **10,4 %** ✗ (125 sur 1 200, `429`) | **0 %** ✓ (0 sur 121) |
+| p95, avant correctif | 242 ms | 2 ms (refus instantanés) | 2,4 ms (refus instantanés) |
+| p95, après correctif | 238 ms ✓ | 560 ms ✓ | 241 ms ✓ |
+
+- **Le blocage a disparu** : d'après les journaux du back, les 127 `429` du test tombent tous pendant le pic (10:17:05 à 10:18:05). Aucun refus ensuite, et la latence revient à son niveau d'avant le pic. Avant le correctif, 1 396 `429` en 3 min, et l'IP restait bloquée.
+- **Reste pendant le pic 10 % de refus passagers** : 20 connexions/s dépassent la capacité de bcrypt (16 à 18/s, constat n° 3). Plus de 10 connexions attendent alors en même temps depuis l'unique IP de k6, et les suivantes reçoivent un `429` jusqu'à ce que la file se vide. Des utilisateurs aux IP distinctes ne le verraient pas. Derrière une IP partagée, ils recevraient un `429` passager avec un `Retry-After` surestimé (ADR 0002 révisée).
+- Catalogue et pages : inchangés (p95 ≤ 5,5 ms et ≤ 121 ms, 0 % d'erreur sur les trois phases).
+
+### 5.3 Décision proposée (à valider en équipe)
+
+| Question de la campagne | Constat | Décision |
+|---|---|---|
+| Le trafic habituel passe-t-il ? | Tous les SLO tenus, large marge côté API | **Go** |
+| Et en dépassement progressif ? | API stable jusqu'à x8 ; pages hors SLO dès x6, front en mode dev | **Go pour l'API**. Pages : pas de conclusion avant le build de production (P2) |
+| Et pendant un pic de connexions ? | Sur `develop` : IP bloquée 15 min. Avec le correctif : récupération immédiate, 10 % de refus passagers au-delà de la capacité de bcrypt | **No-go en l'état**. **Go** une fois le correctif P1 mergé, si le pic attendu reste sous 16 connexions/s par instance |
+| Où sont les limites ? | Login 16 à 18/s, pages 50/s (mode dev), catalogue environ 1 800 req/s (base minuscule) | Chiffres de comparaison, pas de capacité de production : **nouvelle campagne** en préproduction avant toute décision de capacité |
+
+## 6. Conditions de mesure et limites
 
 Un résultat ne vaut que par son contexte : ces chiffres comparent des versions entre elles sur le même poste, ils ne prédisent pas la production.
 
@@ -170,7 +216,7 @@ Un résultat ne vaut que par son contexte : ces chiffres comparent des versions 
 | Isolation | Storybook et Prism tournaient pendant les tests (CPU < 4 %) | Bruit négligeable |
 | Hors périmètre | Inscription à un événement (`POST /api/events/{id}/registrations`) | Limitée à 30 mutations par utilisateur et par minute, et 6 comptes seulement : il faut d'abord un jeu de comptes de test dédié |
 
-## 6. Reproduire
+## 7. Reproduire
 
 ```bash
 docker compose --profile mock --profile front up -d --build

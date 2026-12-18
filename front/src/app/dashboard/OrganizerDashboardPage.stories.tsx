@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import {
-  myEventsEmptyHandler,
-  myEventsErrorHandler,
-  myEventsSuccessHandler,
+  organizerDashboardEmptyHandler,
+  organizerDashboardErrorHandler,
+  organizerDashboardSuccessHandler,
 } from "@/mocks/handlers";
 import { OrganizerDashboardPage } from "./OrganizerDashboardPage";
 
@@ -26,18 +26,18 @@ type Story = StoryObj<typeof meta>;
 
 export const Success: Story = {
   parameters: {
-    msw: [myEventsSuccessHandler],
+    msw: [organizerDashboardSuccessHandler],
   },
 };
 
 export const Empty: Story = {
   parameters: {
-    msw: [myEventsEmptyHandler],
+    msw: [organizerDashboardEmptyHandler],
   },
 };
 
 export const ServerError500: Story = {
   parameters: {
-    msw: [myEventsErrorHandler],
+    msw: [organizerDashboardErrorHandler],
   },
 };

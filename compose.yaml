@@ -64,7 +64,6 @@ services:
     environment:
       NEXT_PUBLIC_API_BASE_URL: /api
       API_EVENTS_BASE: ${API_EVENTS_BASE:-http://back:3000/api}
-      API_MOCK_BASE: ${API_MOCK_BASE:-http://prism:4010}
       WATCHPACK_POLLING: "true"
     ports:
       - "${FRONT_PORT:-3001}:3001"

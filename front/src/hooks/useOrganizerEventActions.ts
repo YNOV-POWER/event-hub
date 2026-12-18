@@ -101,6 +101,7 @@ export function usePublishEvent() {
     mutationFn: (eventId) => api.publishEvent(eventId),
     onSuccess: (response) => {
       syncEventInOrganizerCaches(queryClient, response.data);
+      void queryClient.invalidateQueries({ queryKey: myEventsKeys.dashboard() });
     },
   });
 }
@@ -113,6 +114,7 @@ export function useCancelEvent() {
     mutationFn: (eventId) => api.cancelEvent(eventId),
     onSuccess: (response) => {
       syncEventInOrganizerCaches(queryClient, response.data);
+      void queryClient.invalidateQueries({ queryKey: myEventsKeys.dashboard() });
     },
   });
 }
@@ -125,6 +127,7 @@ export function useDuplicateEvent() {
     mutationFn: (eventId) => api.duplicateEvent(eventId),
     onSuccess: (response) => {
       prependDuplicatedEventInCaches(queryClient, response.data);
+      void queryClient.invalidateQueries({ queryKey: myEventsKeys.dashboard() });
     },
   });
 }

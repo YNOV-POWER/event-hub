@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/errors";
 import { EventFormView } from "@/components/organizer/EventFormView";
-import { DEMO_CANCELLED_EVENT, DEMO_TYPESCRIPT_WORKSHOP } from "@/mocks/organizerDemo";
+import {
+  CANCELLED_ORGANIZER_EVENT,
+  PUBLISHED_ORGANIZER_EVENT,
+} from "@/mocks/fixtures";
 import { expectNoA11yViolations } from "./a11y";
 
 describe("EventFormView (écran 08, US05 / US07)", () => {
@@ -11,7 +14,7 @@ describe("EventFormView (écran 08, US05 / US07)", () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();
     const { container } = render(
-      <EventFormView event={DEMO_TYPESCRIPT_WORKSHOP} onSubmit={onSubmit} onCancel={vi.fn()} />,
+      <EventFormView event={PUBLISHED_ORGANIZER_EVENT} onSubmit={onSubmit} onCancel={vi.fn()} />,
     );
 
     expect(screen.getByRole("heading", { level: 1, name: "Modifier l'événement" })).toBeVisible();
@@ -21,11 +24,11 @@ describe("EventFormView (écran 08, US05 / US07)", () => {
 
     expect(onSubmit).toHaveBeenCalledWith({
       title: "TypeScript Workshop",
-      description: DEMO_TYPESCRIPT_WORKSHOP.description,
+      description: PUBLISHED_ORGANIZER_EVENT.description,
       category: "WORKSHOP",
       location: "Hub Central, 12 rue de la République, Lyon",
-      startsAt: DEMO_TYPESCRIPT_WORKSHOP.startsAt,
-      endsAt: DEMO_TYPESCRIPT_WORKSHOP.endsAt,
+      startsAt: PUBLISHED_ORGANIZER_EVENT.startsAt,
+      endsAt: PUBLISHED_ORGANIZER_EVENT.endsAt,
       capacity: 30,
     });
     await expectNoA11yViolations(container);
@@ -35,7 +38,7 @@ describe("EventFormView (écran 08, US05 / US07)", () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();
     const { container } = render(
-      <EventFormView event={DEMO_TYPESCRIPT_WORKSHOP} onSubmit={onSubmit} onCancel={vi.fn()} />,
+      <EventFormView event={PUBLISHED_ORGANIZER_EVENT} onSubmit={onSubmit} onCancel={vi.fn()} />,
     );
 
     const start = screen.getByLabelText("Début *") as HTMLInputElement;
@@ -55,7 +58,7 @@ describe("EventFormView (écran 08, US05 / US07)", () => {
   });
 
   it("bloque la modification d'un événement annulé", () => {
-    render(<EventFormView event={DEMO_CANCELLED_EVENT} onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    render(<EventFormView event={CANCELLED_ORGANIZER_EVENT} onSubmit={vi.fn()} onCancel={vi.fn()} />);
 
     expect(screen.getByText(/Cet événement est annulé/)).toBeVisible();
     expect(screen.getByLabelText("Titre *")).toBeDisabled();
@@ -81,7 +84,7 @@ describe("EventFormView (écran 08, US05 / US07)", () => {
 
   it("désactive les actions pendant l'enregistrement", () => {
     render(
-      <EventFormView event={DEMO_TYPESCRIPT_WORKSHOP} isSubmitting onSubmit={vi.fn()} onCancel={vi.fn()} />,
+      <EventFormView event={PUBLISHED_ORGANIZER_EVENT} isSubmitting onSubmit={vi.fn()} onCancel={vi.fn()} />,
     );
 
     expect(screen.getByRole("button", { name: "Enregistrement…" })).toBeDisabled();
@@ -91,7 +94,7 @@ describe("EventFormView (écran 08, US05 / US07)", () => {
   it("affiche le refus du serveur sur la capacité", () => {
     render(
       <EventFormView
-        event={DEMO_TYPESCRIPT_WORKSHOP}
+        event={PUBLISHED_ORGANIZER_EVENT}
         serverError={
           new ApiError({
             status: 409,

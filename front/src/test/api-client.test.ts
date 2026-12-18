@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "@/api/client";
+import { api, extractFilenameFromContentDisposition } from "@/api/client";
 import { ApiError } from "@/api/errors";
 import { configureHttpClient } from "@/api/http";
 import {
@@ -7,6 +7,11 @@ import {
   parseFiltersFromSearchParams,
   toApiEventQuery,
 } from "@/hooks/useEventFilters";
+import {
+  MOCK_EVENT_REGISTRANTS_RESPONSE,
+  MOCK_ORGANIZER_DASHBOARD_RESPONSE,
+  PUBLISHED_ORGANIZER_EVENT,
+} from "@/mocks/fixtures";
 
 describe("API Client & RFC 9457 error handling", () => {
   afterEach(() => {
@@ -121,6 +126,96 @@ describe("API Client & RFC 9457 error handling", () => {
     expect(error.requestId).toBe("req_legacy_1");
     expect(error.errors).toHaveLength(1);
     expect(error.errors[0]?.field).toBe("email");
+  });
+
+  it("n'appelle pas onUnauthorized sur un 401 de login et expose les nouvelles méthodes API", async () => {
+    const onUnauthorized = vi.fn();
+    configureHttpClient({ getToken: () => "jwt-org", onUnauthorized });
+
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            type: "/problems/invalid-credentials",
+            title: "Invalid credentials",
+            status: 401,
+            detail: "Bad credentials",
+            code: "INVALID_CREDENTIALS",
+            requestId: "req_login_401",
+          }),
+          { status: 401, headers: { "Content-Type": "application/problem+json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(MOCK_ORGANIZER_DASHBOARD_RESPONSE), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: PUBLISHED_ORGANIZER_EVENT }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: PUBLISHED_ORGANIZER_EVENT }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(MOCK_EVENT_REGISTRANTS_RESPONSE), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response("displayName,email\r\nAda,ada@example.com\r\n", {
+          status: 200,
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="registrations-ts-workshop.csv"',
+          },
+        }),
+      );
+
+    await expect(
+      api.login({ email: "ada@example.com", password: "wrong" }),
+    ).rejects.toMatchObject({ status: 401, code: "INVALID_CREDENTIALS" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    const dashboard = await api.getOrganizerDashboard();
+    expect(dashboard.data.metrics.upcomingPublishedCount).toBe(5);
+
+    const created = await api.createEvent({
+      title: PUBLISHED_ORGANIZER_EVENT.title,
+      description: PUBLISHED_ORGANIZER_EVENT.description,
+      category: PUBLISHED_ORGANIZER_EVENT.category,
+      location: PUBLISHED_ORGANIZER_EVENT.location,
+      startsAt: PUBLISHED_ORGANIZER_EVENT.startsAt,
+      endsAt: PUBLISHED_ORGANIZER_EVENT.endsAt,
+      capacity: PUBLISHED_ORGANIZER_EVENT.capacity,
+    });
+    expect(created.data.id).toBe(PUBLISHED_ORGANIZER_EVENT.id);
+
+    const updated = await api.updateEvent(PUBLISHED_ORGANIZER_EVENT.id, { capacity: 40 });
+    expect(updated.data.id).toBe(PUBLISHED_ORGANIZER_EVENT.id);
+
+    const registrants = await api.listEventRegistrations(PUBLISHED_ORGANIZER_EVENT.id, {
+      page: 1,
+      pageSize: 6,
+    });
+    expect(registrants.meta.totalItems).toBe(22);
+
+    const exported = await api.exportEventRegistrationsCsv(PUBLISHED_ORGANIZER_EVENT.id);
+    expect(exported.filename).toBe("registrations-ts-workshop.csv");
+    expect(exported.csv).toContain("ada@example.com");
+
+    const exportHeaders = fetchMock.mock.calls[5]![1]?.headers as Record<string, string>;
+    expect(exportHeaders["Authorization"]).toBe("Bearer jwt-org");
+    expect(extractFilenameFromContentDisposition(null)).toBeNull();
   });
 });
 

@@ -1,6 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import { ApiError } from "@/api/errors";
-import { DEMO_CANCELLED_EVENT, DEMO_TYPESCRIPT_WORKSHOP } from "@/mocks/organizerDemo";
+import {
+  CANCELLED_ORGANIZER_EVENT,
+  PUBLISHED_ORGANIZER_EVENT,
+} from "@/mocks/fixtures";
 import { EventFormView } from "./EventFormView";
 
 const noop = () => {};
@@ -28,7 +31,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Edit: Story = {
-  args: { event: DEMO_TYPESCRIPT_WORKSHOP },
+  args: { event: PUBLISHED_ORGANIZER_EVENT },
 };
 
 export const Create: Story = {
@@ -36,16 +39,16 @@ export const Create: Story = {
 };
 
 export const Cancelled: Story = {
-  args: { event: DEMO_CANCELLED_EVENT },
+  args: { event: CANCELLED_ORGANIZER_EVENT },
 };
 
 export const Saving: Story = {
-  args: { event: DEMO_TYPESCRIPT_WORKSHOP, isSubmitting: true },
+  args: { event: PUBLISHED_ORGANIZER_EVENT, isSubmitting: true },
 };
 
 export const CapacityBelowConfirmed: Story = {
   args: {
-    event: DEMO_TYPESCRIPT_WORKSHOP,
+    event: PUBLISHED_ORGANIZER_EVENT,
     serverError: new ApiError({
       status: 409,
       code: "CAPACITY_BELOW_CONFIRMED",

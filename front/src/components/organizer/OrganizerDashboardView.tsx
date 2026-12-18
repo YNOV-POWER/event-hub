@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import type { EventItem } from "@/api/client";
+import type { EventItem, OrganizerDashboard } from "@/api/client";
 import type { ApiError } from "@/api/errors";
 import { ActionList, type ActionListItem } from "@/components/ui/ActionList";
 import { Button } from "@/components/ui/Button";
@@ -131,7 +131,8 @@ function mapDashboardError(error: ApiError, t: TFunction) {
 
 export interface OrganizerDashboardViewProps {
   readonly organizerName?: string | null;
-  readonly events: readonly EventItem[];
+  readonly events?: readonly EventItem[];
+  readonly dashboard?: OrganizerDashboard | null;
   readonly referenceDate?: Date;
   readonly isLoading?: boolean;
   readonly isRevalidating?: boolean;
@@ -145,7 +146,8 @@ export interface OrganizerDashboardViewProps {
  */
 export function OrganizerDashboardView({
   organizerName = null,
-  events,
+  events = [],
+  dashboard = null,
   referenceDate,
   isLoading = false,
   isRevalidating = false,
@@ -154,10 +156,40 @@ export function OrganizerDashboardView({
 }: OrganizerDashboardViewProps) {
   const { t } = useTranslation();
 
-  const metrics = useMemo(
-    () => computeOrganizerDashboardMetrics(events, referenceDate),
-    [events, referenceDate],
-  );
+  const metrics = useMemo(() => {
+    if (dashboard) {
+      return {
+        isEmpty:
+          dashboard.metrics.upcomingPublishedCount === 0 &&
+          dashboard.metrics.draftsCount === 0,
+        upcomingCount: dashboard.metrics.upcomingPublishedCount,
+        upcomingThisMonthCount: dashboard.metrics.upcomingThisMonthCount,
+        draftsCount: dashboard.metrics.draftsCount,
+        drafts: dashboard.drafts,
+        averageFillPercent: dashboard.metrics.averageFillPercent,
+        totalWaitlistCount: dashboard.metrics.totalWaitlistCount,
+        waitlistEventsCount: dashboard.metrics.waitlistEventsCount,
+        topUpcoming: dashboard.upcomingEvents,
+        almostFullEvent: dashboard.highlights.almostFullEvent,
+        topWaitlistedEvent: dashboard.highlights.topWaitlistedEvent,
+      };
+    }
+
+    const computed = computeOrganizerDashboardMetrics(events, referenceDate);
+    return {
+      isEmpty: events.length === 0,
+      upcomingCount: computed.upcomingPublished.length,
+      upcomingThisMonthCount: computed.upcomingThisMonthCount,
+      draftsCount: computed.drafts.length,
+      drafts: computed.drafts,
+      averageFillPercent: computed.averageFillPercent,
+      totalWaitlistCount: computed.totalWaitlistCount,
+      waitlistEventsCount: computed.waitlistEventsCount,
+      topUpcoming: computed.topUpcoming,
+      almostFullEvent: computed.almostFullEvent,
+      topWaitlistedEvent: computed.topWaitlistedEvent,
+    };
+  }, [dashboard, events, referenceDate]);
 
   const upcomingColumns = useMemo<readonly DataTableColumn<EventItem>[]>(
     () => [
@@ -206,12 +238,12 @@ export function OrganizerDashboardView({
   const todoItems = useMemo<readonly ActionListItem[]>(() => {
     const items: ActionListItem[] = [];
 
-    if (metrics.drafts.length > 0) {
+    if (metrics.draftsCount > 0) {
       items.push({
         id: "drafts",
         icon: "send",
         tone: "primary",
-        title: t("dashboard.todoSection.draftsTitle", { count: metrics.drafts.length }),
+        title: t("dashboard.todoSection.draftsTitle", { count: metrics.draftsCount }),
         subtitle: metrics.drafts
           .slice(0, 2)
           .map((item) => item.title)
@@ -286,7 +318,7 @@ export function OrganizerDashboardView({
           requestId={error.requestId}
           onRetry={onRetry}
         />
-      ) : events.length === 0 ? (
+      ) : metrics.isEmpty ? (
         <EmptyState
           icon={<Icon name="layoutDashboard" size={28} />}
           title={t("dashboard.emptyTitle")}
@@ -304,7 +336,7 @@ export function OrganizerDashboardView({
             <StatCard
               icon="calendar"
               iconTone="primary"
-              value={metrics.upcomingPublished.length}
+              value={metrics.upcomingCount}
               label={t("dashboard.kpi.upcomingLabel")}
               caption={
                 metrics.upcomingThisMonthCount > 0
@@ -319,10 +351,10 @@ export function OrganizerDashboardView({
             <StatCard
               icon="pencil"
               iconTone="warning"
-              value={metrics.drafts.length}
+              value={metrics.draftsCount}
               label={t("dashboard.kpi.draftsLabel")}
               caption={
-                metrics.drafts.length > 0
+                metrics.draftsCount > 0
                   ? t("dashboard.kpi.draftsToPublish")
                   : t("dashboard.kpi.draftsNone")
               }
@@ -339,15 +371,13 @@ export function OrganizerDashboardView({
               }
               label={t("dashboard.kpi.fillRateLabel")}
               caption={
-                metrics.upcomingPublished.length > 0
+                metrics.upcomingCount > 0
                   ? t("dashboard.kpi.fillRateCaption", {
-                      count: metrics.upcomingPublished.length,
+                      count: metrics.upcomingCount,
                     })
                   : t("dashboard.kpi.fillRateEmpty")
               }
-              captionTone={
-                metrics.upcomingPublished.length > 0 ? "success" : "muted"
-              }
+              captionTone={metrics.upcomingCount > 0 ? "success" : "muted"}
             />
 
             <StatCard

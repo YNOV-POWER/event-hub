@@ -97,18 +97,37 @@ describe("Stockage du jeton (ADR 0002)", () => {
   it("garde le jeton en mémoire et l'envoie uniquement en Bearer", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(new Response(JSON.stringify({ data: {} }), { status: 200 }));
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: {
+              accessToken: "jwt-memory-token",
+              tokenType: "Bearer",
+              expiresIn: 3600,
+              user: {
+                id: "00000000-0000-4000-8100-000000000001",
+                displayName: "Grace",
+                role: "ORGANIZER",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: {} }), { status: 200 }));
     const wrapper = ({ children }: { children: ReactNode }) => <AuthProvider>{children}</AuthProvider>;
     const { result } = renderHook(() => useAuth(), { wrapper });
 
-    act(() => result.current.signInDemo("ORGANIZER"));
+    await act(() =>
+      result.current.signIn({ email: "grace@example.com", password: "correct horse battery" }),
+    );
     expect(result.current.isAuthenticated).toBe(true);
     expect(result.current).not.toHaveProperty("token");
 
     await api.getEvent(EVENT_ID);
-    const headers = fetchMock.mock.calls[0]![1]?.headers as Record<string, string>;
+    const headers = fetchMock.mock.calls[1]![1]?.headers as Record<string, string>;
     const token = headers["Authorization"]?.replace(/^Bearer /, "");
-    expect(token).toBeTruthy();
+    expect(token).toBe("jwt-memory-token");
 
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
@@ -167,6 +186,21 @@ describe("Session expirée (401)", () => {
     );
   }
 
+  function mockLoginSuccess() {
+    vi.spyOn(api, "login").mockResolvedValueOnce({
+      data: {
+        accessToken: "jwt-participant-token",
+        tokenType: "Bearer",
+        expiresIn: 3600,
+        user: {
+          id: "00000000-0000-4000-8100-000000000003",
+          displayName: "Ada",
+          role: "PARTICIPANT",
+        },
+      },
+    });
+  }
+
   it("ne signale pas d'expiration sur un 401 sans session active", async () => {
     mock401();
     const { result } = renderHook(() => useAuth(), { wrapper });
@@ -176,10 +210,27 @@ describe("Session expirée (401)", () => {
     expect(result.current.sessionExpired).toBe(false);
   });
 
-  it("efface la session et signale l'expiration sur un 401 avec session active", async () => {
+  it("ne signale pas d'expiration sur un 401 INVALID_CREDENTIALS lors de la connexion", async () => {
     mock401();
     const { result } = renderHook(() => useAuth(), { wrapper });
-    act(() => result.current.signInDemo("PARTICIPANT"));
+
+    await act(() =>
+      result.current
+        .signIn({ email: "ada@example.com", password: "wrong-password" })
+        .catch(() => undefined),
+    );
+
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(result.current.sessionExpired).toBe(false);
+  });
+
+  it("efface la session et signale l'expiration sur un 401 avec session active", async () => {
+    mockLoginSuccess();
+    mock401();
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await act(() =>
+      result.current.signIn({ email: "ada@example.com", password: "correct horse battery" }),
+    );
 
     await act(() => api.getEvent(EVENT_ID).catch(() => undefined));
 
@@ -188,13 +239,19 @@ describe("Session expirée (401)", () => {
   });
 
   it("affiche le bandeau une seule fois puis le réinitialise", async () => {
+    mockLoginSuccess();
     mock401();
     function Harness({ showLogin }: { showLogin: boolean }) {
       const auth = useAuth();
       return (
         <>
-          <button type="button" onClick={() => auth.signInDemo("PARTICIPANT")}>
-            demo
+          <button
+            type="button"
+            onClick={() =>
+              void auth.signIn({ email: "ada@example.com", password: "correct horse battery" })
+            }
+          >
+            login
           </button>
           <span data-testid="expired">{String(auth.sessionExpired)}</span>
           {showLogin ? <LoginPage /> : null}
@@ -202,7 +259,9 @@ describe("Session expirée (401)", () => {
       );
     }
     const { rerender } = render(<Harness showLogin={false} />, { wrapper });
-    act(() => screen.getByText("demo").click());
+    await act(async () => {
+      screen.getByText("login").click();
+    });
     await act(() => api.getEvent(EVENT_ID).catch(() => undefined));
     expect(screen.getByTestId("expired")).toHaveTextContent("true");
 

@@ -1,14 +1,10 @@
 openapi: 3.1.0
 info:
-  title: EventHub API (Contrat Front Atelier 6)
+  title: EventHub API (Contrat Front aligné Back v0.1)
   version: 0.1.0
   description: |
-    Contrat OpenAPI 3.1 consommé par le Front (génération du client typé et mock Prism).
-
-    - **E1** `GET /events` et **E2** `GET /events/{id}` reprennent exactement `back/openapi.yaml`.
-    - **R1** `POST /events/{id}/registrations` (US11) et **A1** `POST /auth/register` (US01)
-      étendent le contrat pour l'Atelier 6 (formulaires d'inscription + erreurs 409 / 422),
-      servis par Prism tant que le Back réel ne les expose pas encore.
+    Contrat OpenAPI 3.1 consommé par le Front (génération du client typé et mock Prism optionnel),
+    aligné sur `back/openapi.yaml`.
 
     Toutes les erreurs suivent RFC 9457 (`application/problem+json`) avec `code`, `requestId` et `errors[]`.
 servers:
@@ -100,6 +96,43 @@ paths:
           $ref: "#/components/responses/InvalidQueryParam"
         "500":
           $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Events]
+      operationId: createEvent
+      summary: Créer un événement en brouillon (E4, US05)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEventRequest"
+      responses:
+        "201":
+          description: Événement créé en DRAFT.
+          headers:
+            Location:
+              schema:
+                type: string
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventResponse"
+        "400":
+          $ref: "#/components/responses/MalformedRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /events/{id}:
     get:
@@ -125,6 +158,51 @@ paths:
                 $ref: "#/components/schemas/EventResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Events]
+      operationId: updateEvent
+      summary: Modifier un événement (E5, US07)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateEventRequest"
+      responses:
+        "200":
+          description: L'événement modifié.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventResponse"
+        "400":
+          $ref: "#/components/responses/MalformedRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/InvalidStateTransition"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -232,7 +310,29 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
-  /events/{id}/publish:
+  /me/dashboard:
+    get:
+      tags: [Events]
+      operationId: getOrganizerDashboard
+      summary: Tableau de bord agrégé de l'organisateur connecté (US27)
+      responses:
+        "200":
+          description: Indicateurs et sélections du tableau de bord organisateur.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizerDashboardResponse"
+        "400":
+          $ref: "#/components/responses/InvalidQueryParam"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       tags: [Events]
       operationId: publishEvent
@@ -348,10 +448,44 @@ paths:
           $ref: "#/components/responses/InternalError"
 
   /events/{id}/registrations:
+    get:
+      tags: [Registrations]
+      operationId: listEventRegistrations
+      summary: Inscrits d'un événement (organisateur propriétaire)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/RegistrationStatus"
+      responses:
+        "200":
+          description: Page des inscrits de l'événement.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventRegistrantsResponse"
+        "400":
+          $ref: "#/components/responses/InvalidQueryParam"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       tags: [Registrations]
       operationId: registerToEvent
-      summary: S'inscrire à un événement (US11, réservé Sprint 2 côté Back)
+      summary: S'inscrire à un événement (US11)
       parameters:
         - name: id
           in: path
@@ -393,6 +527,43 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /events/{id}/registrations/export:
+    get:
+      tags: [Registrations]
+      operationId: exportEventRegistrationsCsv
+      summary: Export CSV des inscrits (organisateur propriétaire)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/RegistrationStatus"
+      responses:
+        "200":
+          description: Fichier CSV des inscrits.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/InvalidQueryParam"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /events/{id}/registrations/me:
     delete:
       tags: [Registrations]
@@ -422,10 +593,15 @@ paths:
     get:
       tags: [Registrations]
       operationId: listMyRegistrations
-      summary: Liste des inscriptions de l'utilisateur connecté (US14, réservé Sprint 2)
+      summary: Liste des inscriptions de l'utilisateur connecté (US14)
       description: |
         Retourne les inscriptions (à venir et passées) de l'utilisateur authentifié avec un résumé
         embarqué de chaque événement pour servir l'écran « Mes inscriptions » en un seul appel.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/RegistrationStatus"
+        - $ref: "#/components/parameters/RegistrationTimeframe"
       responses:
         "200":
           description: Inscriptions de l'utilisateur connecté.
@@ -553,6 +729,82 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Se connecter (A2, US02)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Identifiants valides.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/MalformedRequest"
+        "401":
+          $ref: "#/components/responses/InvalidCredentials"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Profil de l'utilisateur connecté (A3, US02, US03)
+      responses:
+        "200":
+          description: L'utilisateur connecté.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /me/organizer-role:
+    post:
+      tags: [Auth]
+      operationId: grantOrganizerRole
+      summary: Passer en rôle ORGANIZER en self-service (US22)
+      responses:
+        "200":
+          description: Rôle ORGANIZER attribué et nouveau jeton d'accès émis.
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/X-Request-Id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
 components:
   headers:
     X-Request-Id:
@@ -618,6 +870,21 @@ components:
         type: string
         enum: [startsAt, -startsAt, createdAt, -createdAt, title, -title]
         default: startsAt
+    RegistrationStatus:
+      name: status
+      in: query
+      description: Un ou plusieurs statuts d'inscription séparés par des virgules (CONFIRMED,WAITLISTED,CANCELLED).
+      schema:
+        type: string
+      example: CONFIRMED,WAITLISTED
+    RegistrationTimeframe:
+      name: timeframe
+      in: query
+      description: Filtre temporel optionnel (upcoming, past ou all).
+      schema:
+        type: string
+        enum: [upcoming, past, all]
+        default: all
 
   schemas:
     EventCategory:
@@ -751,6 +1018,134 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/Event"
+    CreateEventRequest:
+      type: object
+      required: [title, category, location, startsAt, endsAt, capacity]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 5000
+          default: ""
+        category:
+          $ref: "#/components/schemas/EventCategory"
+        location:
+          type: string
+          minLength: 1
+          maxLength: 200
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    UpdateEventRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 5000
+        category:
+          $ref: "#/components/schemas/EventCategory"
+        location:
+          type: string
+          minLength: 1
+          maxLength: 200
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+    OrganizerDashboardMetrics:
+      type: object
+      required:
+        - upcomingPublishedCount
+        - upcomingThisMonthCount
+        - draftsCount
+        - totalConfirmedCount
+        - totalCapacity
+        - averageFillPercent
+        - totalWaitlistCount
+        - waitlistEventsCount
+      properties:
+        upcomingPublishedCount:
+          type: integer
+          minimum: 0
+        upcomingThisMonthCount:
+          type: integer
+          minimum: 0
+        draftsCount:
+          type: integer
+          minimum: 0
+        totalConfirmedCount:
+          type: integer
+          minimum: 0
+        totalCapacity:
+          type: integer
+          minimum: 0
+        averageFillPercent:
+          type: ["integer", "null"]
+          minimum: 0
+          maximum: 100
+        totalWaitlistCount:
+          type: integer
+          minimum: 0
+        waitlistEventsCount:
+          type: integer
+          minimum: 0
+    OrganizerDashboardHighlights:
+      type: object
+      required: [almostFullEvent, topWaitlistedEvent]
+      properties:
+        almostFullEvent:
+          oneOf:
+            - $ref: "#/components/schemas/Event"
+            - type: "null"
+        topWaitlistedEvent:
+          oneOf:
+            - $ref: "#/components/schemas/Event"
+            - type: "null"
+    OrganizerDashboard:
+      type: object
+      required: [metrics, upcomingEvents, drafts, highlights]
+      properties:
+        metrics:
+          $ref: "#/components/schemas/OrganizerDashboardMetrics"
+        upcomingEvents:
+          type: array
+          maxItems: 4
+          items:
+            $ref: "#/components/schemas/Event"
+        drafts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        highlights:
+          $ref: "#/components/schemas/OrganizerDashboardHighlights"
+    OrganizerDashboardResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/OrganizerDashboard"
     CreateRegistrationRequest:
       type: object
       required: [participantName, email]
@@ -773,6 +1168,9 @@ components:
           type: string
           format: uuid
         eventId:
+          type: string
+          format: uuid
+        userId:
           type: string
           format: uuid
         status:
@@ -848,6 +1246,90 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MyRegistrationItem"
+        meta:
+          $ref: "#/components/schemas/PaginationMeta"
+    EventRegistrant:
+      type: object
+      required: [id, userId, displayName, email, status, position, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        email:
+          type: string
+          format: email
+        status:
+          $ref: "#/components/schemas/RegistrationStatus"
+        position:
+          type: ["integer", "null"]
+        createdAt:
+          type: string
+          format: date-time
+    EventRegistrantsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/EventRegistrant"
+        meta:
+          $ref: "#/components/schemas/PaginationMeta"
+    LoginRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+    LoginUser:
+      type: object
+      required: [id, displayName, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        role:
+          $ref: "#/components/schemas/UserRole"
+        createdAt:
+          type: string
+          format: date-time
+    LoginResult:
+      type: object
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          const: 3600
+        user:
+          $ref: "#/components/schemas/LoginUser"
+    LoginResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/LoginResult"
     RegisterAccountRequest:
       type: object
       required: [email, password, displayName]
@@ -1143,3 +1625,27 @@ components:
             instance: /api/events
             code: INTERNAL_ERROR
             requestId: req_3f2a9c1e5b7d4e8f9a0b1c2d3e4f5a6b
+    MalformedRequest:
+      description: Corps JSON illisible.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PayloadTooLarge:
+      description: Corps de requête supérieur à 64 Ko.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooManyRequests:
+      description: Trop de tentatives.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    InvalidCredentials:
+      description: Email inconnu ou mot de passe incorrect.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"

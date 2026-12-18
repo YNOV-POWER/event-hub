@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
+import { api } from "@/api/client";
+import { ApiError, isApiError } from "@/api/errors";
 import { useAuth } from "@/auth/auth-context";
-import { formatRegistrantStatus, RegistrantsView } from "@/components/organizer/RegistrantsView";
+import { RegistrantsView } from "@/components/organizer/RegistrantsView";
 import { useEventRegistrants, useOrganizerEvent } from "@/hooks/useOrganizerEvent";
-import { buildCsv, downloadCsv, toFileSlug } from "@/i18n/csv";
-import { formatRegistrationDate } from "@/i18n/formatters";
+import { downloadCsv, toFileSlug } from "@/i18n/csv";
 
 const PAGE_SIZE = 6;
 
@@ -18,13 +19,23 @@ export function RegistrantsPage({ eventId }: { readonly eventId: string }) {
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const [isLinkCopied, setIsLinkCopied] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState<ApiError | null>(null);
 
+  const page = Math.max(1, Number.parseInt(searchParams.get("page") ?? "1", 10) || 1);
   const eventQuery = useOrganizerEvent(eventId);
   const event = eventQuery.data ?? null;
-  const isForbidden = Boolean(user && event && event.organizer.id !== user.id);
-  const registrantsQuery = useEventRegistrants(eventId, Boolean(event) && !isForbidden);
-  const registrants = registrantsQuery.data ?? [];
-  const page = Math.max(1, Number.parseInt(searchParams.get("page") ?? "1", 10) || 1);
+  const isOwnerMismatch = Boolean(user && event && event.organizer.id !== user.id);
+  const registrantsQuery = useEventRegistrants(
+    eventId,
+    { page, pageSize: PAGE_SIZE },
+    Boolean(event) && !isOwnerMismatch,
+  );
+  const isForbidden =
+    isOwnerMismatch ||
+    eventQuery.error?.status === 403 ||
+    registrantsQuery.error?.status === 403;
+  const loadError = isForbidden ? null : (eventQuery.error ?? registrantsQuery.error ?? null);
 
   useEffect(() => {
     if (!isLinkCopied) return;
@@ -32,25 +43,21 @@ export function RegistrantsPage({ eventId }: { readonly eventId: string }) {
     return () => clearTimeout(timer);
   }, [isLinkCopied]);
 
-  const handleExport = () => {
-    if (!event) return;
-    const rows = [
-      [
-        t("registrants.columns.participant"),
-        t("registrants.columns.email"),
-        t("registrants.columns.status"),
-        t("registrants.csvPosition"),
-        t("registrants.columns.registeredAt"),
-      ],
-      ...registrants.map((registrant) => [
-        registrant.displayName,
-        registrant.email,
-        formatRegistrantStatus(registrant, t),
-        registrant.position === null ? "" : String(registrant.position),
-        formatRegistrationDate(registrant.createdAt),
-      ]),
-    ];
-    downloadCsv(t("registrants.csvFilename", { slug: toFileSlug(event.title) }), buildCsv(rows));
+  const handleExport = async () => {
+    if (!event || isExporting) return;
+    setIsExporting(true);
+    setExportError(null);
+    try {
+      const { csv, filename } = await api.exportEventRegistrationsCsv(eventId);
+      downloadCsv(
+        filename ?? t("registrants.csvFilename", { slug: toFileSlug(event.title) }),
+        csv,
+      );
+    } catch (error) {
+      setExportError(isApiError(error) ? error : ApiError.network(error));
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const handleCopyLink = () => {
@@ -62,15 +69,20 @@ export function RegistrantsPage({ eventId }: { readonly eventId: string }) {
   return (
     <RegistrantsView
       event={event}
-      registrants={registrants}
+      registrants={registrantsQuery.data?.data ?? []}
+      meta={registrantsQuery.data?.meta}
       page={page}
       pageSize={PAGE_SIZE}
-      isLoading={eventQuery.isPending || (!isForbidden && registrantsQuery.isPending)}
-      error={eventQuery.error ?? registrantsQuery.error ?? null}
+      isLoading={eventQuery.isPending || (Boolean(event) && !isForbidden && registrantsQuery.isPending)}
+      isExporting={isExporting}
+      exportError={exportError}
+      error={loadError}
       isForbidden={isForbidden}
       isLinkCopied={isLinkCopied}
       onPageChange={(nextPage) => router.replace(`${pathname}?page=${nextPage}`, { scroll: false })}
-      onExport={handleExport}
+      onExport={() => {
+        void handleExport();
+      }}
       onCopyLink={handleCopyLink}
       onRetry={() => {
         void eventQuery.refetch();

@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { I18nextProvider, useTranslation } from "react-i18next";
 import { AuthProvider, useAuth } from "@/auth/auth-context";
 import { isApiError } from "@/api/errors";
@@ -13,6 +13,7 @@ import i18n from "@/i18n";
 function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "/events";
   const { user, signOut } = useAuth();
+  const queryClient = useQueryClient();
   const { t } = useTranslation();
 
   return (
@@ -20,7 +21,14 @@ function AppShell({ children }: { children: ReactNode }) {
       <a href="#main-content" className="skip-link">
         {t("app.skipToContent")}
       </a>
-      <Navbar currentPath={pathname} user={user} onSignOut={signOut} />
+      <Navbar
+        currentPath={pathname}
+        user={user}
+        onSignOut={() => {
+          signOut();
+          queryClient.clear();
+        }}
+      />
       <main id="main-content" className="app-main">
         {children}
       </main>

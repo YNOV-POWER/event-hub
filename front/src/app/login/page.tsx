@@ -3,10 +3,11 @@
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslation } from "react-i18next";
+import { ApiError, isApiError } from "@/api/errors";
 import { useAuth } from "@/auth/auth-context";
 import { getSafeRedirect } from "@/auth/safe-redirect";
 import { AuthLayout } from "@/components/auth/AuthLayout";
-import { LoginForm } from "@/components/auth/LoginForm";
+import { LoginForm, type LoginFormValues } from "@/components/auth/LoginForm";
 import { Alert } from "@/components/ui/Alert";
 
 const PROTECTED_PAGE_LABELS = new Map([
@@ -18,14 +19,15 @@ const PROTECTED_PAGE_LABELS = new Map([
 
 function LoginContent() {
   const { t } = useTranslation();
-  const { signInDemo, sessionExpired, clearSessionExpired } = useAuth();
+  const { signIn, sessionExpired, clearSessionExpired } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [serverError, setServerError] = useState<ApiError | null>(null);
 
   const next = searchParams.get("next");
   const redirectPath = getSafeRedirect(next);
   const pageLabelKey = PROTECTED_PAGE_LABELS.get(redirectPath);
-  const demoRole = searchParams.get("mock") === "organizer" ? "ORGANIZER" : "PARTICIPANT";
 
   // « Session expirée » ne vaut que pour cette visite de /login : on mémorise l'état
   // à l'arrivée puis on le réinitialise pour qu'il ne masque pas les visites suivantes.
@@ -49,13 +51,27 @@ function LoginContent() {
     );
   }
 
+  async function handleSubmit(values: LoginFormValues) {
+    setIsSubmitting(true);
+    setServerError(null);
+    try {
+      await signIn(values);
+      router.push(redirectPath);
+    } catch (error) {
+      setServerError(isApiError(error) ? error : ApiError.network(error));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
   return (
     <AuthLayout screen="login" title={t("login.title")} subtitle={t("login.subtitle")}>
       <LoginForm
+        isSubmitting={isSubmitting}
+        serverError={serverError}
         notice={notice}
-        onSubmit={() => {
-          signInDemo(demoRole);
-          router.push(redirectPath);
+        onSubmit={(values) => {
+          void handleSubmit(values);
         }}
       />
     </AuthLayout>

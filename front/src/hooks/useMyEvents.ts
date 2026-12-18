@@ -1,13 +1,18 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, type EventListResponse, type MyEventListQuery } from "@/api/client";
+import {
+  api,
+  type EventListResponse,
+  type MyEventListQuery,
+  type OrganizerDashboardResponse,
+} from "@/api/client";
 import type { ApiError } from "@/api/errors";
 
 export const myEventsKeys = {
   all: ["events", "me"] as const,
   list: (filters: MyEventListQuery) => ["events", "me", filters] as const,
-  dashboard: () => ["events", "me", { page: 1, pageSize: 100, sort: "startsAt" }] as const,
+  dashboard: () => ["organizer", "dashboard"] as const,
 };
 
 /**
@@ -23,14 +28,12 @@ export function useMyEvents(filters: MyEventListQuery) {
 }
 
 /**
- * Lecture consolidée des événements de l'organisateur pour le tableau de bord (US27 / SCRUM-71).
- * S'appuie sur `GET /api/me/events?page=1&pageSize=100` conformément au contrat v0.1 (pas d'endpoint dédié).
+ * Tableau de bord agrégé de l'organisateur (`GET /api/me/dashboard`, US27 / SCRUM-70).
  */
-export function useOrganizerDashboardEvents() {
-  return useQuery<EventListResponse, ApiError>({
+export function useOrganizerDashboard() {
+  return useQuery<OrganizerDashboardResponse, ApiError>({
     queryKey: myEventsKeys.dashboard(),
-    queryFn: ({ signal }) =>
-      api.listMyEvents({ page: 1, pageSize: 100, sort: "startsAt" }, signal),
+    queryFn: ({ signal }) => api.getOrganizerDashboard(signal),
     staleTime: 30_000,
   });
 }

@@ -10,7 +10,11 @@ import {
   computeOrganizerDashboardMetrics,
 } from "@/components/organizer/OrganizerDashboardView";
 import { Navbar } from "@/components/ui/Navbar";
-import { MOCK_ALL_MY_EVENTS_RESPONSE, MOCK_ORGANIZER_EVENTS } from "@/mocks/fixtures";
+import {
+  MOCK_EMPTY_ORGANIZER_DASHBOARD_RESPONSE,
+  MOCK_ORGANIZER_DASHBOARD_RESPONSE,
+  MOCK_ORGANIZER_EVENTS,
+} from "@/mocks/fixtures";
 import { expectNoA11yViolations } from "./a11y";
 
 function renderDashboardPage() {
@@ -73,18 +77,20 @@ describe("OrganizerDashboard & Navigation Organisateur (Écran 10 — SCRUM-71 /
     await expectNoA11yViolations(container);
   });
 
-  it("charge les données via useOrganizerDashboardEvents et gère l'état vide et erreur", async () => {
-    vi.spyOn(api, "listMyEvents").mockResolvedValueOnce(MOCK_ALL_MY_EVENTS_RESPONSE);
+  it("charge les données via GET /api/me/dashboard et gère l'état vide et erreur", async () => {
+    vi.spyOn(api, "getOrganizerDashboard").mockResolvedValueOnce(
+      MOCK_ORGANIZER_DASHBOARD_RESPONSE,
+    );
 
     const { container, unmount } = renderDashboardPage();
     expect(await screen.findByText("Prochains événements")).toBeInTheDocument();
+    expect(screen.getByText("74 %")).toBeInTheDocument();
     await expectNoA11yViolations(container);
     unmount();
 
-    vi.spyOn(api, "listMyEvents").mockResolvedValueOnce({
-      data: [],
-      meta: { page: 1, pageSize: 100, totalItems: 0, totalPages: 0 },
-    });
+    vi.spyOn(api, "getOrganizerDashboard").mockResolvedValueOnce(
+      MOCK_EMPTY_ORGANIZER_DASHBOARD_RESPONSE,
+    );
     const { container: emptyContainer, unmount: unmountEmpty } = renderDashboardPage();
     expect(
       await screen.findByText("Bienvenue dans votre espace organisateur"),
@@ -92,7 +98,7 @@ describe("OrganizerDashboard & Navigation Organisateur (Écran 10 — SCRUM-71 /
     await expectNoA11yViolations(emptyContainer);
     unmountEmpty();
 
-    vi.spyOn(api, "listMyEvents").mockRejectedValueOnce(
+    vi.spyOn(api, "getOrganizerDashboard").mockRejectedValueOnce(
       new ApiError({
         status: 500,
         code: "INTERNAL_ERROR",

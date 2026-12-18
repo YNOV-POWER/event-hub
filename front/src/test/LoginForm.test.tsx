@@ -1,11 +1,23 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/api/client";
 import { ApiError } from "@/api/errors";
+import { AuthProvider } from "@/auth/auth-context";
 import { getSafeRedirect } from "@/auth/safe-redirect";
+import LoginPage from "@/app/login/page";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { Alert } from "@/components/ui/Alert";
 import { expectNoA11yViolations } from "./a11y";
+
+const pushMock = vi.fn();
+let currentSearch = "";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+  usePathname: () => "/login",
+  useSearchParams: () => new URLSearchParams(currentSearch),
+}));
 
 const invalidCredentials = new ApiError({
   status: 401,
@@ -63,6 +75,67 @@ describe("LoginForm (US02)", () => {
     render(<LoginForm isSubmitting onSubmit={vi.fn()} />);
 
     expect(screen.getByRole("button", { name: "Connexion…" })).toBeDisabled();
+  });
+});
+
+describe("LoginPage (connexion réelle POST /api/auth/login)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    pushMock.mockReset();
+    currentSearch = "next=%2Fdashboard";
+  });
+
+  it("authentifie l'utilisateur via api.login et redirige vers next", async () => {
+    const loginSpy = vi.spyOn(api, "login").mockResolvedValueOnce({
+      data: {
+        accessToken: "jwt-real-token",
+        tokenType: "Bearer",
+        expiresIn: 3600,
+        user: {
+          id: "00000000-0000-4000-8100-000000000001",
+          displayName: "Grace",
+          role: "ORGANIZER",
+        },
+      },
+    });
+    const user = userEvent.setup();
+
+    render(
+      <AuthProvider>
+        <LoginPage />
+      </AuthProvider>,
+    );
+
+    await user.type(screen.getByLabelText("Email"), "Grace@Example.com");
+    await user.type(screen.getByLabelText("Mot de passe"), "correct horse battery");
+    await user.click(screen.getByRole("button", { name: "Se connecter" }));
+
+    await waitFor(() => {
+      expect(loginSpy).toHaveBeenCalledWith({
+        email: "grace@example.com",
+        password: "correct horse battery",
+      });
+      expect(pushMock).toHaveBeenCalledWith("/dashboard");
+    });
+  });
+
+  it("affiche 401 INVALID_CREDENTIALS sans bannière session expirée", async () => {
+    vi.spyOn(api, "login").mockRejectedValueOnce(invalidCredentials);
+    const user = userEvent.setup();
+
+    render(
+      <AuthProvider>
+        <LoginPage />
+      </AuthProvider>,
+    );
+
+    await user.type(screen.getByLabelText("Email"), "ada@example.com");
+    await user.type(screen.getByLabelText("Mot de passe"), "wrong-password");
+    await user.click(screen.getByRole("button", { name: "Se connecter" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Email ou mot de passe incorrect.");
+    expect(screen.queryByText(/session a expiré/i)).not.toBeInTheDocument();
+    expect(pushMock).not.toHaveBeenCalled();
   });
 });
 

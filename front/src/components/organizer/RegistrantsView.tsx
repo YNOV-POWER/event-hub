@@ -4,8 +4,14 @@ import { useMemo } from "react";
 import Link from "next/link";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import type { EventItem, EventStatus } from "@/api/client";
+import type {
+  EventItem,
+  EventRegistrant,
+  EventStatus,
+  PaginationMeta,
+} from "@/api/client";
 import type { ApiError } from "@/api/errors";
+import { Alert } from "@/components/ui/Alert";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -22,7 +28,6 @@ import {
   formatOrganizerEventDate,
   formatRegistrationDate,
 } from "@/i18n/formatters";
-import type { EventRegistrant } from "@/mocks/organizerDemo";
 import styles from "./RegistrantsView.module.css";
 import { getApiErrorMessage } from "@/api/error-message";
 
@@ -35,9 +40,12 @@ const STATUS_TONES: Record<EventStatus, BadgeTone> = {
 export interface RegistrantsViewProps {
   readonly event: EventItem | null;
   readonly registrants: readonly EventRegistrant[];
+  readonly meta?: PaginationMeta;
   readonly page: number;
   readonly pageSize: number;
   readonly isLoading?: boolean;
+  readonly isExporting?: boolean;
+  readonly exportError?: ApiError | null;
   readonly error?: ApiError | null;
   readonly isForbidden?: boolean;
   readonly isLinkCopied?: boolean;
@@ -74,9 +82,12 @@ function mapLoadError(error: ApiError, t: TFunction) {
 export function RegistrantsView({
   event,
   registrants,
+  meta,
   page,
   pageSize,
   isLoading = false,
+  isExporting = false,
+  exportError = null,
   error = null,
   isForbidden = false,
   isLinkCopied = false,
@@ -87,11 +98,20 @@ export function RegistrantsView({
 }: RegistrantsViewProps) {
   const { t } = useTranslation();
 
-  const totalPages = Math.max(1, Math.ceil(registrants.length / pageSize));
-  const currentPage = Math.min(Math.max(page, 1), totalPages);
-  const pageRows = registrants.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const rangeFrom = registrants.length > 0 ? (currentPage - 1) * pageSize + 1 : 0;
-  const rangeTo = Math.min(currentPage * pageSize, registrants.length);
+  const totalItems = meta ? meta.totalItems : registrants.length;
+  const effectivePageSize = meta ? meta.pageSize : pageSize;
+  const totalPages = Math.max(
+    1,
+    meta ? meta.totalPages : Math.ceil(totalItems / effectivePageSize),
+  );
+  const currentPage = Math.min(Math.max(meta ? meta.page : page, 1), totalPages);
+  const pageRows = meta
+    ? registrants
+    : registrants.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const rangeFrom = totalItems > 0 ? (currentPage - 1) * effectivePageSize + 1 : 0;
+  const rangeTo = meta
+    ? Math.min((currentPage - 1) * effectivePageSize + pageRows.length, totalItems)
+    : Math.min(currentPage * pageSize, totalItems);
 
   const columns = useMemo<readonly DataTableColumn<EventRegistrant>[]>(
     () => [
@@ -196,7 +216,8 @@ export function RegistrantsView({
             <Button
               variant="secondary"
               leftIcon={<Icon name="download" size={18} />}
-              disabled={registrants.length === 0}
+              disabled={totalItems === 0 || isExporting}
+              aria-busy={isExporting || undefined}
               onClick={onExport}
             >
               {t("registrants.export")}
@@ -204,6 +225,10 @@ export function RegistrantsView({
           </>
         }
       />
+
+      {exportError ? (
+        <Alert tone="danger">{getApiErrorMessage(exportError, t)}</Alert>
+      ) : null}
 
       <div className={styles.stats}>
         <StatCard
@@ -232,7 +257,7 @@ export function RegistrantsView({
         />
       </div>
 
-      {registrants.length === 0 ? (
+      {totalItems === 0 ? (
         <EmptyState
           icon={<Icon name="users" size={28} />}
           title={t("registrants.emptyTitle")}
@@ -255,7 +280,7 @@ export function RegistrantsView({
             summary={t("registrants.paginationSummary", {
               from: rangeFrom,
               to: rangeTo,
-              total: registrants.length,
+              total: totalItems,
             })}
             onPageChange={onPageChange}
           />

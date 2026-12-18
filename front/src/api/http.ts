@@ -33,6 +33,13 @@ export interface HttpRequestOptions {
   timeoutMs?: number;
   retries?: number;
   signal?: AbortSignal;
+  /** Désactive le callback global `onUnauthorized` sur 401 (ex. `POST /auth/login`). */
+  skipUnauthorizedHandler?: boolean;
+}
+
+export interface HttpTextResult {
+  readonly text: string;
+  readonly contentDisposition: string | null;
 }
 
 function buildUrl(path: string, query?: Record<string, string | number | undefined>): string {
@@ -61,15 +68,11 @@ async function safeParseJson(response: Response): Promise<unknown> {
   }
 }
 
-/**
- * Couche HTTP unique (seul fichier autorisé par ESLint à appeler `fetch`).
- * Centralise : base URL, Bearer token, X-Request-Id, Idempotency-Key, timeout,
- * nouvelle tentative sur GET, gestion 401 et conversion RFC 9457 -> ApiError.
- */
-export async function http<TResponse>(
+async function executeRequest(
   path: string,
   options: HttpRequestOptions = {},
-): Promise<TResponse> {
+  defaultAccept: string = "application/json, application/problem+json",
+): Promise<Response> {
   const method = options.method ?? "GET";
   const timeoutMs = options.timeoutMs ?? 10_000;
   const maxRetries = method === "GET" ? (options.retries ?? 1) : 0;
@@ -91,7 +94,7 @@ export async function http<TResponse>(
     }
 
     const headers: Record<string, string> = {
-      Accept: "application/json, application/problem+json",
+      Accept: defaultAccept,
       "X-Request-Id": `cli_${generateUuid()}`,
       ...options.headers,
     };
@@ -120,7 +123,7 @@ export async function http<TResponse>(
       clearTimeout(timeoutId);
       options.signal?.removeEventListener("abort", onExternalAbort);
 
-      if (response.status === 401) {
+      if (response.status === 401 && !options.skipUnauthorizedHandler) {
         await clientConfig.onUnauthorized?.();
       }
 
@@ -141,11 +144,7 @@ export async function http<TResponse>(
         throw apiError;
       }
 
-      if (response.status === 204) {
-        return undefined as TResponse;
-      }
-
-      return (await safeParseJson(response)) as TResponse;
+      return response;
     } catch (error) {
       clearTimeout(timeoutId);
       options.signal?.removeEventListener("abort", onExternalAbort);
@@ -171,4 +170,34 @@ export async function http<TResponse>(
       throw ApiError.network(error);
     }
   }
+}
+
+/**
+ * Couche HTTP unique (seul fichier autorisé par ESLint à appeler `fetch`).
+ * Centralise : base URL, Bearer token, X-Request-Id, Idempotency-Key, timeout,
+ * nouvelle tentative sur GET, gestion 401 et conversion RFC 9457 -> ApiError.
+ */
+export async function http<TResponse>(
+  path: string,
+  options: HttpRequestOptions = {},
+): Promise<TResponse> {
+  const response = await executeRequest(path, options);
+  if (response.status === 204) {
+    return undefined as TResponse;
+  }
+  return (await safeParseJson(response)) as TResponse;
+}
+
+/**
+ * Variante texte (CSV) partageant la même chaîne de sécurité, d'auth et d'erreurs RFC 9457.
+ */
+export async function httpText(
+  path: string,
+  options: HttpRequestOptions = {},
+): Promise<HttpTextResult> {
+  const response = await executeRequest(path, options, "text/csv, application/problem+json");
+  return {
+    text: await response.text(),
+    contentDisposition: response.headers.get("Content-Disposition"),
+  };
 }

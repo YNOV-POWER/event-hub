@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import {
-  DEMO_EMPTY_EVENT,
-  DEMO_REGISTRANTS,
-  DEMO_TYPESCRIPT_WORKSHOP,
-} from "@/mocks/organizerDemo";
+  MOCK_EMPTY_ORGANIZER_EVENT,
+  MOCK_EVENT_REGISTRANTS,
+  PUBLISHED_ORGANIZER_EVENT,
+} from "@/mocks/fixtures";
 import { RegistrantsView } from "./RegistrantsView";
 
 const noop = () => {};
@@ -14,8 +14,8 @@ const meta = {
   tags: ["autodocs"],
   parameters: { layout: "fullscreen" },
   args: {
-    event: DEMO_TYPESCRIPT_WORKSHOP,
-    registrants: DEMO_REGISTRANTS,
+    event: PUBLISHED_ORGANIZER_EVENT,
+    registrants: MOCK_EVENT_REGISTRANTS,
     page: 1,
     pageSize: 6,
     onPageChange: noop,
@@ -37,7 +37,7 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
 export const Empty: Story = {
-  args: { event: DEMO_EMPTY_EVENT, registrants: [] },
+  args: { event: MOCK_EMPTY_ORGANIZER_EVENT, registrants: [] },
 };
 
 export const Forbidden: Story = {

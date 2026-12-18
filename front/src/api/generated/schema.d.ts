@@ -14,7 +14,8 @@ export interface paths {
         /** Catalogue public des événements (E1, US09) */
         get: operations["listEvents"];
         put?: never;
-        post?: never;
+        /** Créer un événement en brouillon (E4, US05) */
+        post: operations["createEvent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35,7 +36,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Modifier un événement (E5, US07) */
+        patch: operations["updateEvent"];
         trace?: never;
     };
     "/me/events": {
@@ -55,14 +57,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/events/{id}/publish": {
+    "/me/dashboard": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Tableau de bord agrégé de l'organisateur connecté (US27) */
+        get: operations["getOrganizerDashboard"];
         put?: never;
         /** Publier un événement en brouillon (E6, US06) */
         post: operations["publishEvent"];
@@ -113,10 +116,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Inscrits d'un événement (organisateur propriétaire) */
+        get: operations["listEventRegistrations"];
         put?: never;
-        /** S'inscrire à un événement (US11, réservé Sprint 2 côté Back) */
+        /** S'inscrire à un événement (US11) */
         post: operations["registerToEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/events/{id}/registrations/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export CSV des inscrits (organisateur propriétaire) */
+        get: operations["exportEventRegistrationsCsv"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -148,7 +169,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Liste des inscriptions de l'utilisateur connecté (US14, réservé Sprint 2)
+         * Liste des inscriptions de l'utilisateur connecté (US14)
          * @description Retourne les inscriptions (à venir et passées) de l'utilisateur authentifié avec un résumé
          *     embarqué de chaque événement pour servir l'écran « Mes inscriptions » en un seul appel.
          */
@@ -172,6 +193,57 @@ export interface paths {
         put?: never;
         /** Créer un compte utilisateur (A1, US01) */
         post: operations["registerAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Se connecter (A2, US02) */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Profil de l'utilisateur connecté (A3, US02, US03) */
+        get: operations["getCurrentUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/organizer-role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Passer en rôle ORGANIZER en self-service (US22) */
+        post: operations["grantOrganizerRole"];
         delete?: never;
         options?: never;
         head?: never;
@@ -252,6 +324,52 @@ export interface components {
         EventResponse: {
             data: components["schemas"]["Event"];
         };
+        CreateEventRequest: {
+            title: string;
+            /** @default  */
+            description: string;
+            category: components["schemas"]["EventCategory"];
+            location: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            capacity: number;
+        };
+        UpdateEventRequest: {
+            title?: string;
+            description?: string;
+            category?: components["schemas"]["EventCategory"];
+            location?: string;
+            /** Format: date-time */
+            startsAt?: string;
+            /** Format: date-time */
+            endsAt?: string;
+            capacity?: number;
+        };
+        OrganizerDashboardMetrics: {
+            upcomingPublishedCount: number;
+            upcomingThisMonthCount: number;
+            draftsCount: number;
+            totalConfirmedCount: number;
+            totalCapacity: number;
+            averageFillPercent: number | null;
+            totalWaitlistCount: number;
+            waitlistEventsCount: number;
+        };
+        OrganizerDashboardHighlights: {
+            almostFullEvent: components["schemas"]["Event"] | null;
+            topWaitlistedEvent: components["schemas"]["Event"] | null;
+        };
+        OrganizerDashboard: {
+            metrics: components["schemas"]["OrganizerDashboardMetrics"];
+            upcomingEvents: components["schemas"]["Event"][];
+            drafts: components["schemas"]["Event"][];
+            highlights: components["schemas"]["OrganizerDashboardHighlights"];
+        };
+        OrganizerDashboardResponse: {
+            data: components["schemas"]["OrganizerDashboard"];
+        };
         CreateRegistrationRequest: {
             participantName: string;
             /** Format: email */
@@ -272,6 +390,8 @@ export interface components {
             id: string;
             /** Format: uuid */
             eventId: string;
+            /** Format: uuid */
+            userId?: string;
             status: components["schemas"]["RegistrationStatus"];
             position: number | null;
             /** Format: date-time */
@@ -311,6 +431,50 @@ export interface components {
         };
         MyRegistrationsResponse: {
             data: components["schemas"]["MyRegistrationItem"][];
+            meta?: components["schemas"]["PaginationMeta"];
+        };
+        EventRegistrant: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            userId: string;
+            displayName: string;
+            /** Format: email */
+            email: string;
+            status: components["schemas"]["RegistrationStatus"];
+            position: number | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        EventRegistrantsResponse: {
+            data: components["schemas"]["EventRegistrant"][];
+            meta: components["schemas"]["PaginationMeta"];
+        };
+        LoginRequest: {
+            /** Format: email */
+            email: string;
+            password: string;
+        };
+        LoginUser: {
+            /** Format: uuid */
+            id: string;
+            /** Format: email */
+            email?: string;
+            displayName: string;
+            role: components["schemas"]["UserRole"];
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        LoginResult: {
+            accessToken: string;
+            /** @constant */
+            tokenType: "Bearer";
+            /** @constant */
+            expiresIn: 3600;
+            user: components["schemas"]["LoginUser"];
+        };
+        LoginResponse: {
+            data: components["schemas"]["LoginResult"];
         };
         RegisterAccountRequest: {
             /** Format: email */
@@ -580,6 +744,42 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description Corps JSON illisible. */
+        MalformedRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Corps de requête supérieur à 64 Ko. */
+        PayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Trop de tentatives. */
+        TooManyRequests: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Email inconnu ou mot de passe incorrect. */
+        InvalidCredentials: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         Page: number;
@@ -596,6 +796,13 @@ export interface components {
         Status: string;
         Q: string;
         Sort: "startsAt" | "-startsAt" | "createdAt" | "-createdAt" | "title" | "-title";
+        /**
+         * @description Un ou plusieurs statuts d'inscription séparés par des virgules (CONFIRMED,WAITLISTED,CANCELLED).
+         * @example CONFIRMED,WAITLISTED
+         */
+        RegistrationStatus: string;
+        /** @description Filtre temporel optionnel (upcoming, past ou all). */
+        RegistrationTimeframe: "upcoming" | "past" | "all";
     };
     requestBodies: never;
     headers: {
@@ -708,6 +915,39 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    createEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Événement créé en DRAFT. */
+            201: {
+                headers: {
+                    Location?: string;
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventResponse"];
+                };
+            };
+            400: components["responses"]["MalformedRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     getEvent: {
         parameters: {
             query?: never;
@@ -730,6 +970,42 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEventRequest"];
+            };
+        };
+        responses: {
+            /** @description L'événement modifié. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventResponse"];
+                };
+            };
+            400: components["responses"]["MalformedRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["InvalidStateTransition"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -859,6 +1135,31 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getOrganizerDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Indicateurs et sélections du tableau de bord organisateur. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizerDashboardResponse"];
+                };
+            };
+            400: components["responses"]["InvalidQueryParam"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     publishEvent: {
         parameters: {
             query?: never;
@@ -948,6 +1249,42 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listEventRegistrations: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                pageSize?: components["parameters"]["PageSize"];
+                /**
+                 * @description Un ou plusieurs statuts d'inscription séparés par des virgules (CONFIRMED,WAITLISTED,CANCELLED).
+                 * @example CONFIRMED,WAITLISTED
+                 */
+                status?: components["parameters"]["RegistrationStatus"];
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page des inscrits de l'événement. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventRegistrantsResponse"];
+                };
+            };
+            400: components["responses"]["InvalidQueryParam"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     registerToEvent: {
         parameters: {
             query?: never;
@@ -983,6 +1320,41 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    exportEventRegistrationsCsv: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Un ou plusieurs statuts d'inscription séparés par des virgules (CONFIRMED,WAITLISTED,CANCELLED).
+                 * @example CONFIRMED,WAITLISTED
+                 */
+                status?: components["parameters"]["RegistrationStatus"];
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fichier CSV des inscrits. */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["InvalidQueryParam"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     cancelMyRegistration: {
         parameters: {
             query?: never;
@@ -1009,7 +1381,17 @@ export interface operations {
     };
     listMyRegistrations: {
         parameters: {
-            query?: never;
+            query?: {
+                page?: components["parameters"]["Page"];
+                pageSize?: components["parameters"]["PageSize"];
+                /**
+                 * @description Un ou plusieurs statuts d'inscription séparés par des virgules (CONFIRMED,WAITLISTED,CANCELLED).
+                 * @example CONFIRMED,WAITLISTED
+                 */
+                status?: components["parameters"]["RegistrationStatus"];
+                /** @description Filtre temporel optionnel (upcoming, past ou all). */
+                timeframe?: components["parameters"]["RegistrationTimeframe"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1153,6 +1535,84 @@ export interface operations {
             };
             409: components["responses"]["EmailAlreadyUsed"];
             422: components["responses"]["ValidationFailed"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Identifiants valides. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["MalformedRequest"];
+            401: components["responses"]["InvalidCredentials"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["ValidationFailed"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getCurrentUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description L'utilisateur connecté. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    grantOrganizerRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rôle ORGANIZER attribué et nouveau jeton d'accès émis. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

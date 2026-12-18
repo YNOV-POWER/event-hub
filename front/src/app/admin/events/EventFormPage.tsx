@@ -16,7 +16,7 @@ export function EventFormPage({ eventId }: { readonly eventId?: string }) {
   const { user } = useAuth();
   const organizer = user ? { id: user.id, displayName: user.displayName } : null;
   const eventQuery = useOrganizerEvent(eventId);
-  const saveMutation = useSaveEvent(eventId, organizer);
+  const saveMutation = useSaveEvent(eventId);
 
   const goToMyEvents = () => router.push("/me/events");
 

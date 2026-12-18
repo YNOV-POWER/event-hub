@@ -1,8 +1,11 @@
 import type {
   EventItem,
   EventListResponse,
+  EventRegistrant,
+  EventRegistrantsResponse,
   MyRegistrationItem,
   MyRegistrationsResponse,
+  OrganizerDashboardResponse,
 } from "@/api/client";
 
 /**
@@ -429,5 +432,111 @@ export const MOCK_ALL_MY_EVENTS_RESPONSE: EventListResponse = {
     pageSize: 100,
     totalItems: MOCK_ORGANIZER_EVENTS.length,
     totalPages: 1,
+  },
+};
+
+export const MOCK_EMPTY_ORGANIZER_EVENT: EventItem = {
+  ...MOCK_ORGANIZER_EVENTS[2]!,
+  confirmedCount: 0,
+  remainingSeats: 50,
+  waitlistCount: 0,
+};
+
+const REGISTRANT_PEOPLE: readonly [string, string, "CONFIRMED" | "WAITLISTED", string][] = [
+  ["Ada Lovelace", "ada@example.com", "CONFIRMED", "2026-11-20T09:12:00.000Z"],
+  ["Alan Turing", "alan@example.com", "CONFIRMED", "2026-11-20T10:40:00.000Z"],
+  ["Grace Hopper", "grace@example.com", "CONFIRMED", "2026-11-21T08:05:00.000Z"],
+  ["Linus Torvalds", "linus@example.com", "CONFIRMED", "2026-11-21T16:22:00.000Z"],
+  ["Margaret Hamilton", "margaret@example.com", "WAITLISTED", "2026-11-22T07:03:00.000Z"],
+  ["Katherine Johnson", "katherine@example.com", "WAITLISTED", "2026-11-22T13:47:00.000Z"],
+  ["Barbara Liskov", "barbara@example.com", "CONFIRMED", "2026-11-22T15:10:00.000Z"],
+  ["Donald Knuth", "donald@example.com", "CONFIRMED", "2026-11-22T16:31:00.000Z"],
+  ["Edsger Dijkstra", "edsger@example.com", "CONFIRMED", "2026-11-22T17:02:00.000Z"],
+  ["Frances Allen", "frances@example.com", "CONFIRMED", "2026-11-22T18:45:00.000Z"],
+  ["Hedy Lamarr", "hedy@example.com", "CONFIRMED", "2026-11-23T08:20:00.000Z"],
+  ["John von Neumann", "john@example.com", "CONFIRMED", "2026-11-23T09:14:00.000Z"],
+  ["Ken Thompson", "ken@example.com", "CONFIRMED", "2026-11-23T10:05:00.000Z"],
+  ["Dennis Ritchie", "dennis@example.com", "CONFIRMED", "2026-11-23T11:37:00.000Z"],
+  ["Radia Perlman", "radia@example.com", "CONFIRMED", "2026-11-23T13:58:00.000Z"],
+  ["Tim Berners-Lee", "tim@example.com", "CONFIRMED", "2026-11-23T15:26:00.000Z"],
+  ["Annie Easley", "annie@example.com", "CONFIRMED", "2026-11-24T08:44:00.000Z"],
+  ["Shafi Goldwasser", "shafi@example.com", "CONFIRMED", "2026-11-24T09:51:00.000Z"],
+  ["Guido van Rossum", "guido@example.com", "CONFIRMED", "2026-11-24T11:09:00.000Z"],
+  ["Brendan Eich", "brendan@example.com", "CONFIRMED", "2026-11-24T14:33:00.000Z"],
+  ["Adele Goldberg", "adele@example.com", "WAITLISTED", "2026-11-24T16:18:00.000Z"],
+  ["Bjarne Stroustrup", "bjarne@example.com", "WAITLISTED", "2026-11-24T17:40:00.000Z"],
+];
+
+export const MOCK_EVENT_REGISTRANTS: readonly EventRegistrant[] = (() => {
+  let waitlistPosition = 0;
+  return REGISTRANT_PEOPLE.map(([displayName, email, status, createdAt], index) => {
+    if (status === "WAITLISTED") waitlistPosition += 1;
+    const suffix = String(index + 1).padStart(12, "0");
+    return {
+      id: `00000000-0000-4000-8300-${suffix}`,
+      userId: `00000000-0000-4000-8100-${suffix}`,
+      displayName,
+      email,
+      status,
+      position: status === "WAITLISTED" ? waitlistPosition : null,
+      createdAt,
+    };
+  });
+})();
+
+export const MOCK_EVENT_REGISTRANTS_RESPONSE: EventRegistrantsResponse = {
+  data: MOCK_EVENT_REGISTRANTS.slice(0, 6),
+  meta: {
+    page: 1,
+    pageSize: 6,
+    totalItems: MOCK_EVENT_REGISTRANTS.length,
+    totalPages: Math.ceil(MOCK_EVENT_REGISTRANTS.length / 6),
+  },
+};
+
+export const MOCK_ORGANIZER_DASHBOARD_RESPONSE: OrganizerDashboardResponse = {
+  data: {
+    metrics: {
+      upcomingPublishedCount: 5,
+      upcomingThisMonthCount: 3,
+      draftsCount: 2,
+      totalConfirmedCount: 210,
+      totalCapacity: 284,
+      averageFillPercent: 74,
+      totalWaitlistCount: 9,
+      waitlistEventsCount: 3,
+    },
+    upcomingEvents: [
+      MOCK_ORGANIZER_EVENTS[1]!,
+      MOCK_ORGANIZER_EVENTS[4]!,
+      MOCK_ORGANIZER_EVENTS[2]!,
+      MOCK_ORGANIZER_EVENTS[6]!,
+    ],
+    drafts: [MOCK_ORGANIZER_EVENTS[0]!, MOCK_ORGANIZER_EVENTS[5]!],
+    highlights: {
+      almostFullEvent: MOCK_ORGANIZER_EVENTS[7]!,
+      topWaitlistedEvent: MOCK_ORGANIZER_EVENTS[1]!,
+    },
+  },
+};
+
+export const MOCK_EMPTY_ORGANIZER_DASHBOARD_RESPONSE: OrganizerDashboardResponse = {
+  data: {
+    metrics: {
+      upcomingPublishedCount: 0,
+      upcomingThisMonthCount: 0,
+      draftsCount: 0,
+      totalConfirmedCount: 0,
+      totalCapacity: 0,
+      averageFillPercent: null,
+      totalWaitlistCount: 0,
+      waitlistEventsCount: 0,
+    },
+    upcomingEvents: [],
+    drafts: [],
+    highlights: {
+      almostFullEvent: null,
+      topWaitlistedEvent: null,
+    },
   },
 };

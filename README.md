@@ -145,6 +145,7 @@ npm run build
 ├── api-contract-v0.md                    # Contrat d'API v0.1
 ├── back/                                 # API Express 5 + Prisma 7 + OpenAPI (`back/README.md`)
 ├── front/                                # App Next.js 16 + Storybook 10 (`front/README.md`)
+├── k6/                                   # Tests de performance Grafana k6 : smoke, load, stress, spike, breakpoint (`k6/README.md`)
 ├── doc/
 │   ├── maquettes/                        # Maquettes : captures Figma + wireframes HTML
 │   ├── 2026-11-20_backend-init-report.md # Compte rendu initialisation Back
@@ -158,6 +159,7 @@ npm run build
 
 - Back : [`back/README.md`](back/README.md)
 - Front : [`front/README.md`](front/README.md)
+- Tests de performance (k6) : [`k6/README.md`](k6/README.md)
 - Contrat d'API : [`api-contract-v0.md`](api-contract-v0.md)
 - Compte rendu : [`doc/`](doc/)
 - Suivi Jira : [`Cours/Jira.md`](Cours/Jira.md)

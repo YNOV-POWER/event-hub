@@ -1,0 +1,19 @@
+{
+  "name": "event-hub-k6",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Grafana k6 performance test campaign for EventHub (smoke, load, stress, spike, breakpoint).",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "smoke": "./run.sh smoke",
+    "load": "./run.sh load",
+    "stress": "./run.sh stress",
+    "spike": "./run.sh spike",
+    "breakpoint": "./run.sh breakpoint"
+  },
+  "devDependencies": {
+    "@types/k6": "2.4.1",
+    "typescript": "6.0.3"
+  }
+}

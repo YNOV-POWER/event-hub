@@ -1,0 +1,204 @@
+name: Perf k6
+
+on:
+  pull_request:
+    paths:
+      - "back/**"
+      - "k6/**"
+      - ".github/workflows/perf-ci.yml"
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Profil de charge k6 à exécuter"
+        required: true
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - load
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-k6-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    name: k6 TypeScript check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: k6
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: k6/package-lock.json
+
+      - run: npm ci
+      - run: npm run typecheck
+
+  smoke:
+    name: k6 Smoke test
+    needs: typecheck
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: eventhub
+          POSTGRES_PASSWORD: eventhub
+          POSTGRES_DB: eventhub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eventhub -d eventhub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+
+      - name: Générer un JWT_SECRET éphémère
+        run: |
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          echo "JWT_SECRET=$secret" >> "$GITHUB_ENV"
+
+      - name: Préparer et démarrer l'API Back
+        working-directory: back
+        env:
+          DATABASE_URL: postgresql://eventhub:eventhub@localhost:5432/eventhub
+          NODE_ENV: development
+          LOG_LEVEL: warn
+        run: |
+          npm ci
+          npm run prisma:generate
+          npm run build
+          npm run db:deploy
+          npm run db:seed
+          nohup npm start > "$RUNNER_TEMP/back.log" 2>&1 &
+          if ! curl --silent --fail --output /dev/null \
+            --retry 30 --retry-delay 2 --retry-all-errors "http://localhost:3000/health"; then
+            cat "$RUNNER_TEMP/back.log"
+            exit 1
+          fi
+
+      - uses: grafana/setup-k6-action@v1
+
+      - name: Exécuter le smoke test k6 (bloquant sur seuil franchi)
+        uses: grafana/run-k6-action@v1
+        with:
+          path: k6/src/smoke.ts
+          flags: --summary-export=k6/results/ci-smoke-summary.json
+        env:
+          BASE_URL: http://localhost:3000/api
+          CAMPAIGN_ID: ci-smoke-${{ github.run_id }}
+
+      - name: Publier la synthèse smoke
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-smoke-summary
+          path: k6/results/ci-smoke-summary.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  load:
+    name: k6 Load campaign
+    needs: typecheck
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.profile == 'load')
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: eventhub
+          POSTGRES_PASSWORD: eventhub
+          POSTGRES_DB: eventhub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eventhub -d eventhub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: back/package-lock.json
+
+      - name: Générer les secrets éphémères CI
+        env:
+          CONFIGURED_LOAD_PWD: ${{ secrets.LOAD_PWD }}
+        run: |
+          jwt_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$jwt_secret"
+          echo "JWT_SECRET=$jwt_secret" >> "$GITHUB_ENV"
+          load_pwd="$CONFIGURED_LOAD_PWD"
+          if [ -z "$load_pwd" ]; then
+            load_pwd="$(openssl rand -hex 16)"
+          fi
+          echo "::add-mask::$load_pwd"
+          echo "LOAD_PWD=$load_pwd" >> "$GITHUB_ENV"
+
+      - name: Préparer et démarrer l'API Back
+        working-directory: back
+        env:
+          DATABASE_URL: postgresql://eventhub:eventhub@localhost:5432/eventhub
+          NODE_ENV: development
+          LOG_LEVEL: warn
+          AUTH_RATE_LIMIT_MAX: "200"
+        run: |
+          npm ci
+          npm run prisma:generate
+          npm run build
+          npm run db:deploy
+          npm run db:seed
+          LOAD_USER_PASSWORD="$LOAD_PWD" npm run db:seed:load
+          nohup npm start > "$RUNNER_TEMP/back.log" 2>&1 &
+          if ! curl --silent --fail --output /dev/null \
+            --retry 30 --retry-delay 2 --retry-all-errors "http://localhost:3000/health"; then
+            cat "$RUNNER_TEMP/back.log"
+            exit 1
+          fi
+
+      - uses: grafana/setup-k6-action@v1
+
+      - name: Exécuter le profil load k6
+        uses: grafana/run-k6-action@v1
+        with:
+          path: k6/src/load.ts
+          flags: --summary-export=k6/results/ci-load-summary.json
+        env:
+          BASE_URL: http://localhost:3000/api
+          PROFILE: load
+          CAMPAIGN_ID: ci-load-${{ github.run_id }}
+          ORGANIZER_PASSWORD: ${{ vars.CI_ORGANIZER_PASSWORD || 'correct horse battery' }}
+
+      - name: Publier la synthèse load
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-load-summary
+          path: k6/results/ci-load-summary.json
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,0 +1,226 @@
+{
+    "metrics": {
+        "data_received": {
+            "count": 4428244,
+            "rate": 156851.04631657494
+        },
+        "eventhub_business_ok": {
+            "fails": 0,
+            "passes": 233,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        },
+        "http_req_sending": {
+            "p(90)": 0.08006039999999999,
+            "p(95)": 0.1106237999999997,
+            "avg": 0.04873766838377333,
+            "min": 0.009097,
+            "med": 0.036327,
+            "max": 1.053083
+        },
+        "iterations": {
+            "count": 751,
+            "rate": 26.600868376663023
+        },
+        "vus_max": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        },
+        "http_req_duration{endpoint:detail}": {
+            "p(95)": 26.446972949999985,
+            "avg": 13.701685157786892,
+            "min": 3.300701,
+            "med": 9.2080145,
+            "max": 992.231337,
+            "p(90)": 19.8211281,
+            "thresholds": {
+                "p(95)<300": false
+            }
+        },
+        "http_req_duration{endpoint:list}": {
+            "avg": 15.988666403688521,
+            "min": 4.7602,
+            "med": 12.3674645,
+            "max": 93.770607,
+            "p(90)": 28.6607234,
+            "p(95)": 37.96880425,
+            "thresholds": {
+                "p(95)<300": false
+            }
+        },
+        "eventhub_waitlisted": {
+            "count": 183,
+            "rate": 6.4819692582281405
+        },
+        "http_req_duration{endpoint:register}": {
+            "avg": 64.63637098712448,
+            "min": 8.44526,
+            "med": 23.670397,
+            "max": 474.920582,
+            "p(90)": 163.76742520000002,
+            "p(95)": 211.98648499999985,
+            "thresholds": {
+                "p(95)<800": false,
+                "p(99)<1500": false
+            }
+        },
+        "http_req_blocked": {
+            "min": 0.002277,
+            "med": 0.008879,
+            "max": 2.813362,
+            "p(90)": 0.014134399999999997,
+            "p(95)": 0.05581999999999946,
+            "avg": 0.03275633097231165
+        },
+        "checks": {
+            "passes": 1930,
+            "fails": 0,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        },
+        "eventhub_register_ms": {
+            "min": 8.44526,
+            "med": 23.670397,
+            "max": 474.920582,
+            "p(90)": 163.76742520000002,
+            "p(95)": 211.98648499999985,
+            "avg": 64.63637098712448,
+            "thresholds": {
+                "p(95)<800": false
+            }
+        },
+        "http_reqs": {
+            "count": 1553,
+            "rate": 55.00818720234045
+        },
+        "vus": {
+            "value": 0,
+            "min": 0,
+            "max": 13
+        },
+        "http_req_duration{expected_response:true}": {
+            "p(90)": 322.0449496,
+            "p(95)": 388.1433867999999,
+            "avg": 83.41342480433352,
+            "min": 0.180281,
+            "med": 14.954848,
+            "max": 1359.520355
+        },
+        "iteration_duration": {
+            "avg": 170.3931253209053,
+            "min": 1.445626,
+            "med": 30.814594,
+            "max": 1587.512466,
+            "p(90)": 463.220089,
+            "p(95)": 759.34295
+        },
+        "http_req_failed": {
+            "passes": 30,
+            "fails": 1523,
+            "thresholds": {
+                "rate<0.01": true
+            },
+            "value": 0.019317450096587252
+        },
+        "http_req_tls_handshaking": {
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0
+        },
+        "http_req_connecting": {
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 0.014279780424983906,
+            "min": 0,
+            "med": 0,
+            "max": 1.739961
+        },
+        "http_req_duration": {
+            "min": 0.180281,
+            "med": 14.70675,
+            "max": 1359.520355,
+            "p(90)": 320.3107681999999,
+            "p(95)": 386.0425065999996,
+            "avg": 81.8587879536381
+        },
+        "http_req_receiving": {
+            "avg": 0.20412425499034115,
+            "min": 0.043277,
+            "med": 0.150686,
+            "max": 4.341566,
+            "p(90)": 0.32632739999999977,
+            "p(95)": 0.5083223999999996
+        },
+        "eventhub_confirmed": {
+            "count": 50,
+            "rate": 1.7710298519749017
+        },
+        "http_req_waiting": {
+            "p(95)": 385.78875459999966,
+            "avg": 81.6059260302639,
+            "min": 0,
+            "med": 14.444451,
+            "max": 1359.217512,
+            "p(90)": 319.95226099999996
+        },
+        "data_sent": {
+            "count": 428546,
+            "rate": 15179.355178888725
+        }
+    },
+    "setup_data": {
+        "eventId": "fbd692d0-1e39-445a-b4ea-86833608b15c",
+        "organizerToken": "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiT1JHQU5JWkVSIiwic3ViIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgxMDAtMDAwMDAwMDAwMDAxIiwiaWF0IjoxNzk3NTg2MDA2LCJleHAiOjE3OTc1ODk2MDZ9.VguoqU9jjzznyTlDp2pkdIzpGUbsH6Z8GiGr-0tA3U4"
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "catalogue 200": {
+                "passes": 488,
+                "fails": 0,
+                "name": "catalogue 200",
+                "path": "::catalogue 200",
+                "id": "75976833665288c25f626962832536c2"
+            },
+            "catalogue non vide": {
+                "name": "catalogue non vide",
+                "path": "::catalogue non vide",
+                "id": "cdfe5a005c7654942e872ed814fd7a9c",
+                "passes": 488,
+                "fails": 0
+            },
+            "détail 200": {
+                "fails": 0,
+                "name": "détail 200",
+                "path": "::détail 200",
+                "id": "d940f767aa161cb074db26db9bc107b8",
+                "passes": 488
+            },
+            "inscription 201": {
+                "fails": 0,
+                "name": "inscription 201",
+                "path": "::inscription 201",
+                "id": "a365d971df7f603318a914864e6da9bc",
+                "passes": 233
+            },
+            "statut CONFIRMED ou WAITLISTED": {
+                "passes": 233,
+                "fails": 0,
+                "name": "statut CONFIRMED ou WAITLISTED",
+                "path": "::statut CONFIRMED ou WAITLISTED",
+                "id": "d58ceee142e2bb41c5cfc7d8f6715823"
+            }
+        }
+    }
+}

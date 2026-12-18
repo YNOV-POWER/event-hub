@@ -1,0 +1,226 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "catalogue 200": {
+                "path": "::catalogue 200",
+                "id": "75976833665288c25f626962832536c2",
+                "passes": 359,
+                "fails": 0,
+                "name": "catalogue 200"
+            },
+            "catalogue non vide": {
+                "name": "catalogue non vide",
+                "path": "::catalogue non vide",
+                "id": "cdfe5a005c7654942e872ed814fd7a9c",
+                "passes": 359,
+                "fails": 0
+            },
+            "détail 200": {
+                "name": "détail 200",
+                "path": "::détail 200",
+                "id": "d940f767aa161cb074db26db9bc107b8",
+                "passes": 359,
+                "fails": 0
+            },
+            "inscription 201": {
+                "name": "inscription 201",
+                "path": "::inscription 201",
+                "id": "a365d971df7f603318a914864e6da9bc",
+                "passes": 145,
+                "fails": 0
+            },
+            "statut CONFIRMED ou WAITLISTED": {
+                "passes": 145,
+                "fails": 0,
+                "name": "statut CONFIRMED ou WAITLISTED",
+                "path": "::statut CONFIRMED ou WAITLISTED",
+                "id": "d58ceee142e2bb41c5cfc7d8f6715823"
+            }
+        }
+    },
+    "metrics": {
+        "eventhub_confirmed": {
+            "count": 50,
+            "rate": 1.1838648712829816
+        },
+        "http_req_duration{endpoint:list}": {
+            "min": 4.679115,
+            "med": 9.025188,
+            "max": 42.760459,
+            "p(90)": 14.2438268,
+            "p(95)": 16.77211709999999,
+            "avg": 10.088980128133706,
+            "thresholds": {
+                "p(95)<300": false
+            }
+        },
+        "eventhub_business_ok": {
+            "passes": 145,
+            "fails": 0,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        },
+        "http_req_sending": {
+            "avg": 0.04658133168805523,
+            "min": 0.011301,
+            "med": 0.044637,
+            "max": 2.055726,
+            "p(90)": 0.0655044,
+            "p(95)": 0.08790759999999997
+        },
+        "data_sent": {
+            "count": 256807,
+            "rate": 6080.495719991373
+        },
+        "iteration_duration": {
+            "min": 8.381797,
+            "med": 18.7761815,
+            "max": 440.717521,
+            "p(90)": 316.2039413,
+            "p(95)": 334.24397024999996,
+            "avg": 102.91836151785716
+        },
+        "iterations": {
+            "count": 504,
+            "rate": 11.933357902532455
+        },
+        "http_req_duration{endpoint:register}": {
+            "min": 7.321995,
+            "med": 13.20502,
+            "max": 34.134011,
+            "p(90)": 21.736509199999993,
+            "p(95)": 23.823958199999996,
+            "avg": 14.185601193103443,
+            "thresholds": {
+                "p(95)<800": false,
+                "p(99)<1500": false
+            }
+        },
+        "http_reqs": {
+            "count": 1013,
+            "rate": 23.985102292193208
+        },
+        "eventhub_waitlisted": {
+            "rate": 2.249343255437665,
+            "count": 95
+        },
+        "eventhub_register_ms": {
+            "avg": 14.185601193103443,
+            "min": 7.321995,
+            "med": 13.20502,
+            "max": 34.134011,
+            "p(90)": 21.736509199999993,
+            "p(95)": 23.823958199999996,
+            "thresholds": {
+                "p(95)<800": false
+            }
+        },
+        "http_req_duration{endpoint:detail}": {
+            "med": 6.020663,
+            "max": 25.329129,
+            "p(90)": 10.868793799999997,
+            "p(95)": 12.40394929999999,
+            "avg": 7.041187682451247,
+            "min": 3.217552,
+            "thresholds": {
+                "p(95)<300": false
+            }
+        },
+        "http_req_connecting": {
+            "avg": 0.009139430404738401,
+            "min": 0,
+            "med": 0,
+            "max": 0.632297,
+            "p(90)": 0,
+            "p(95)": 0
+        },
+        "data_received": {
+            "count": 3124329,
+            "rate": 73975.66698861374
+        },
+        "http_req_duration": {
+            "avg": 51.32972212043436,
+            "min": 3.217552,
+            "med": 9.15563,
+            "max": 425.180019,
+            "p(90)": 283.864619,
+            "p(95)": 302.9144932
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 1013,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "http_req_blocked": {
+            "avg": 0.023809667324777888,
+            "min": 0.003735,
+            "med": 0.008586,
+            "max": 1.89129,
+            "p(90)": 0.012020200000000002,
+            "p(95)": 0.024667399999999992
+        },
+        "http_req_receiving": {
+            "p(95)": 0.3483113999999999,
+            "avg": 0.18389290918065143,
+            "min": 0.059634,
+            "med": 0.152693,
+            "max": 2.771915,
+            "p(90)": 0.24748920000000008
+        },
+        "http_req_waiting": {
+            "p(90)": 283.67225360000003,
+            "p(95)": 302.6984682,
+            "avg": 51.09924787956567,
+            "min": 3.105077,
+            "med": 8.943599,
+            "max": 424.959085
+        },
+        "http_req_duration{expected_response:true}": {
+            "avg": 51.32972212043436,
+            "min": 3.217552,
+            "med": 9.15563,
+            "max": 425.180019,
+            "p(90)": 283.864619,
+            "p(95)": 302.9144932
+        },
+        "vus_max": {
+            "value": 25,
+            "min": 25,
+            "max": 25
+        },
+        "http_req_tls_handshaking": {
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0
+        },
+        "vus": {
+            "value": 0,
+            "min": 0,
+            "max": 1
+        },
+        "checks": {
+            "fails": 0,
+            "passes": 1367,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 1
+        }
+    },
+    "setup_data": {
+        "eventId": "4b7d24ac-4457-4208-b0c7-a58a0774fff1",
+        "organizerToken": "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiT1JHQU5JWkVSIiwic3ViIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgxMDAtMDAwMDAwMDAwMDAxIiwiaWF0IjoxNzk3NTg1OTM5LCJleHAiOjE3OTc1ODk1Mzl9.PcO4mlUyWzOSZpZVmhnwEU7_28zeyDaZNzq_MSzPl6c"
+    }
+}

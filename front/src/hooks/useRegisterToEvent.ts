@@ -11,7 +11,7 @@ import { generateUuid } from "@/api/http";
 import { eventsKeys } from "./useEvents";
 
 export interface RegisterToEventVariables {
-  readonly dto: CreateRegistrationDto;
+  readonly dto?: CreateRegistrationDto;
   readonly idempotencyKey?: string;
 }
 

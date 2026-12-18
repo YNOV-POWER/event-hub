@@ -85,7 +85,10 @@ export const defaultHandlers = [
 
   http.post("*/api/events/:id/registrations", async ({ params, request }) => {
     await delay(150);
-    const body = (await request.json()) as { email?: string; participantName?: string };
+    const body = (await request.json().catch(() => ({}))) as {
+      email?: string;
+      participantName?: string;
+    };
     const event = MOCK_EVENTS.find((item) => item.id === params["id"]);
 
     if (event?.status === "CANCELLED") {

@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import bcrypt from "bcrypt";
 import { SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EventCategory, EventStatus, RegistrationStatus, UserRole } from "../generated/prisma/enums.js";
@@ -13,6 +14,9 @@ const DATABASE_URL =
   process.env["DATABASE_URL"] ?? "postgresql://eventhub:eventhub@localhost:5432/eventhub";
 const TEST_JWT_SECRET = "security-test-secret-with-at-least-32-chars";
 const ALLOWED_ORIGIN = "http://front.example.test";
+/** The only test account that can really log in (bcrypt hash, same cost as the service). */
+const CAROL_EMAIL = "carol.sectest@example.com";
+const CAROL_PASSWORD = "carol-sectest-password";
 
 /** Dedicated UUID namespace (`8994`-`8996`), distinct from the other test files and from `db:seed`. */
 function testId(kind: 4 | 5 | 6, index: number): string {
@@ -98,7 +102,8 @@ describe("API security baseline (PostgreSQL integration)", () => {
   const otherOrganizerId = testId(4, 2);
   const aliceId = testId(4, 3);
   const bobId = testId(4, 4);
-  const allUserIds = [ownerId, otherOrganizerId, aliceId, bobId];
+  const carolId = testId(4, 5);
+  const allUserIds = [ownerId, otherOrganizerId, aliceId, bobId, carolId];
 
   const publishedEventId = testId(5, 1);
   const draftEventId = testId(5, 2);
@@ -134,6 +139,15 @@ describe("API security baseline (PostgreSQL integration)", () => {
         { id: aliceId, email: "alice.sectest@example.com", role: UserRole.PARTICIPANT },
         { id: bobId, email: "bob.sectest@example.com", role: UserRole.PARTICIPANT },
       ].map((user) => ({ ...user, passwordHash: "!test", displayName: user.email.split(".")[0] ?? "user" })),
+    });
+    await prisma.user.create({
+      data: {
+        id: carolId,
+        email: CAROL_EMAIL,
+        role: UserRole.PARTICIPANT,
+        displayName: "carol",
+        passwordHash: await bcrypt.hash(CAROL_PASSWORD, 12),
+      },
     });
     await prisma.event.createMany({
       data: [
@@ -262,6 +276,31 @@ describe("API security baseline (PostgreSQL integration)", () => {
         expectSafeProblem(blocked, 429, "TOO_MANY_REQUESTS");
         expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
         expect(blocked.headers.get("ratelimit-policy")).toContain("q=2");
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("does not lock a client out after a burst of concurrent valid logins, but keeps counting wrong credentials", async () => {
+      const limited = await startServer(prisma, { authRateLimit: { limit: 2, windowMs: 60_000 } });
+      try {
+        const login = (password: string) =>
+          call(limited.baseUrl, "/api/auth/login", { method: "POST", body: { email: CAROL_EMAIL, password } });
+
+        // More valid logins in flight than the limit: the ones over it are refused while the others are running.
+        const burst = await Promise.all(Array.from({ length: 6 }, () => login(CAROL_PASSWORD)));
+        const burstStatuses = burst.map((result) => result.status);
+        expect(burstStatuses).toContain(200);
+        expect(burstStatuses).toContain(429);
+        expect(burstStatuses.every((status) => status === 200 || status === 429)).toBe(true);
+
+        // Once the burst is over, neither the valid logins nor the 429 refusals are counted any more.
+        expect((await login(CAROL_PASSWORD)).status).toBe(200);
+
+        // Wrong credentials still count, and block the client (even with the right password) once over the limit.
+        expect((await login("wrong password!!")).status).toBe(401);
+        expect((await login("wrong password!!")).status).toBe(401);
+        expectSafeProblem(await login(CAROL_PASSWORD), 429, "TOO_MANY_REQUESTS");
       } finally {
         await limited.close();
       }
